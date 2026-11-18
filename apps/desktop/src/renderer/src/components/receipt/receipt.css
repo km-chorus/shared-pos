@@ -1,0 +1,49 @@
+/*
+ * Receipts: the thermal layout, the receipt dialog and printing. Shared by the point of sale and Sales History.
+ */
+/* ---------- Receipt: thermal layout, black on white ---------- */
+.receipt { padding: 14px 12px 18px; color: #000000; background: #ffffff; box-shadow: 0 1px 3px rgb(16 24 20 / 14%), 0 0 0 1px var(--border); font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace; font-size: 12px; line-height: 16px; }
+.receipt.is-80mm { width: 80mm; }
+.receipt.is-58mm { width: 58mm; padding: 10px 6px 14px; font-size: 11px; line-height: 15px; }
+.receipt p { margin: 0; }
+.receipt dl { margin: 0; }
+.receipt-head { padding-bottom: 8px; border-bottom: 1px dashed #000000; text-align: center; }
+.receipt-logo { display: block; max-width: 60%; max-height: 56px; margin: 0 auto 6px; object-fit: contain; filter: grayscale(1); }
+.receipt-business { font-size: 1.25em; font-weight: 700; line-height: 1.3; }
+.receipt-meta { padding: 6px 0; border-bottom: 1px dashed #000000; }
+.receipt-meta > div, .receipt-totals > div { display: flex; justify-content: space-between; gap: 8px; }
+.receipt-meta dd, .receipt-totals dd { margin: 0; text-align: right; }
+.receipt-items { width: 100%; border-collapse: collapse; }
+.receipt-items th { padding: 6px 0 2px; border-bottom: 1px solid #000000; font-weight: 700; text-align: left; }
+.receipt-items th:last-child, .receipt-items td:last-child { text-align: right; vertical-align: bottom; white-space: nowrap; }
+.receipt-items td { padding: 4px 0; vertical-align: top; }
+.receipt-item-name { display: block; overflow-wrap: anywhere; }
+.receipt-item-qty { display: block; padding-left: 8px; }
+.receipt-totals { padding: 6px 0; border-top: 1px dashed #000000; }
+.receipt-grand { margin: 2px 0; font-size: 1.2em; font-weight: 700; line-height: 1.5; }
+.receipt-foot { padding-top: 8px; border-top: 1px dashed #000000; text-align: center; }
+/* The software credit: last on every receipt, a step smaller than the shop's own footer. */
+.receipt-credit { margin-top: 6px; font-size: 0.85em; }
+
+/* ---------- Paper width ---------- */
+.paper-picker { display: flex; align-items: center; gap: 10px; margin: 0; padding: 0; border: 0; color: var(--muted); font-size: 13px; }
+.paper-picker legend { float: left; padding: 0; }
+
+/* ---------- Receipt dialog ---------- */
+.receipt-dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 48px); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-card); color: var(--text); background: var(--surface); box-shadow: 0 24px 64px rgb(16 24 20 / 22%); }
+.receipt-dialog[open] { display: flex; flex-direction: column; }
+.receipt-dialog::backdrop { background: rgb(16 24 20 / 40%); }
+.receipt-dialog-head { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 12px 12px 12px 20px; border-bottom: 1px solid var(--border); }
+.receipt-dialog-head h2 { font-size: var(--fs-section); font-weight: 650; }
+.receipt-dialog-body { display: flex; min-height: 0; flex: 1; justify-content: center; padding: 20px; overflow-y: auto; background: var(--frame); }
+.receipt-dialog-foot { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--border); }
+
+/* ---------- Printing: only the portalled receipt, at its own width ---------- */
+.receipt-print-root { display: none; }
+@media print {
+  @page { margin: 0; }
+  html, body { min-width: 0 !important; height: auto !important; background: #ffffff !important; }
+  #root { display: none !important; }
+  .receipt-print-root { display: block; }
+  .receipt-print-root .receipt { box-shadow: none; }
+}

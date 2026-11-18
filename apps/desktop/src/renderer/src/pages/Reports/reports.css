@@ -1,0 +1,75 @@
+/*
+ * Reports — builds on Stock management's summary strip and tables (stock.css).
+ * Charts are a single series in the brand green on a recessive grid; text stays in text colours.
+ */
+
+/* ---------- Landing ---------- */
+.report-catalogue { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.report-entry { display: flex; min-width: 0; flex-direction: column; gap: 4px; padding: 20px; color: var(--text); text-decoration: none; transition: border-color 120ms ease, box-shadow 120ms ease; }
+.report-entry:hover { border-color: var(--accent-border); box-shadow: var(--shadow-card); }
+.report-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.report-entry-icon { display: inline-grid; width: 36px; height: 36px; margin-bottom: 8px; place-items: center; border-radius: var(--radius-control); color: var(--accent); background: var(--accent-soft); }
+.report-entry-title { font-size: var(--fs-section); font-weight: 650; line-height: 24px; }
+.report-entry-summary { min-height: 40px; color: var(--muted); font-size: 13px; line-height: 20px; }
+.report-entry-figure { overflow: hidden; margin-top: 12px; font-size: 20px; font-weight: 650; line-height: 28px; text-overflow: ellipsis; white-space: nowrap; }
+.report-entry-note { color: var(--muted); font-size: var(--fs-small); }
+.report-entry-open { display: inline-flex; align-items: center; gap: 4px; margin-top: 14px; color: var(--accent); font-size: 13px; font-weight: 600; }
+
+/* ---------- Report page ---------- */
+.report-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.report-tab { display: inline-flex; height: 36px; flex: 1; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border-radius: var(--radius-control); color: var(--muted); font-weight: 550; text-decoration: none; white-space: nowrap; }
+.report-tab:hover { color: var(--text); background: var(--hover); }
+.report-tab.is-active { color: var(--accent-hover); background: var(--accent-soft); }
+.report-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.report-filters .filter-field select { min-width: 140px; }
+.report-product-select { max-width: 260px; }
+
+.report-profit { margin-top: -8px; }
+.report-callout { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--muted); background: var(--surface); font-size: 13px; line-height: 20px; }
+.report-callout > svg { flex: none; margin-top: 2px; color: var(--accent); }
+.report-callout strong { color: var(--text); font-weight: 600; }
+.report-empty { padding: 20px; color: var(--muted); }
+
+.report-table-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 20px 14px; border-bottom: 1px solid var(--border); }
+.report-table-head .card-title { margin-bottom: 2px; }
+.report-table-note { color: var(--muted); font-size: 13px; }
+.report-table td { height: 46px; }
+.report-table .truncate { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-link { color: var(--text); font-weight: 550; text-decoration: none; }
+.report-link:hover { color: var(--accent); text-decoration: underline; }
+.share-cell { display: inline-flex; width: 100%; align-items: center; justify-content: flex-end; gap: 10px; }
+.share-bar { position: relative; width: 100px; height: 8px; flex: none; overflow: hidden; border-radius: 4px; background: var(--rule); }
+.share-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--accent); }
+
+/* ---------- Chart ---------- */
+.report-chart-card { overflow: hidden; }
+.sales-chart { position: relative; padding: 12px 16px 8px; }
+.sales-chart svg { display: block; }
+.chart-grid { stroke: var(--rule); stroke-width: 1; }
+.chart-baseline { stroke: var(--border); stroke-width: 1; }
+.chart-axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-bar { fill: var(--accent); transition: opacity 120ms ease; }
+.chart-bar.is-dimmed { opacity: 0.45; }
+.chart-hit { fill: transparent; cursor: default; }
+.chart-tooltip { position: absolute; z-index: 2; display: flex; min-width: 150px; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); box-shadow: var(--shadow-popover); font-size: 13px; pointer-events: none; transform: translate(-50%, -100%); }
+.chart-tooltip .num { font-size: 15px; font-weight: 650; }
+.chart-tooltip-sub { color: var(--muted); font-size: var(--fs-small); }
+
+/* ---------- Product ranks ---------- */
+.rank-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.rank-card { padding: 18px 20px; }
+.rank-card .card-title { margin-bottom: 10px; }
+.rank-list { margin: 0; padding: 0; list-style: none; }
+.rank-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 7px 0; }
+.rank-list li + li { border-top: 1px solid var(--rule); }
+.rank-number { color: var(--muted); font-size: 13px; font-weight: 600; }
+.rank-main { display: flex; min-width: 0; flex-direction: column; gap: 5px; }
+.rank-name { overflow: hidden; color: var(--text); font-weight: 550; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.rank-name:hover { color: var(--accent); }
+.rank-bar { height: 6px; overflow: hidden; border-radius: 3px; background: var(--rule); }
+.rank-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.rank-value { font-weight: 600; white-space: nowrap; }
+
+@media (max-width: 1240px) {
+  .report-catalogue { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

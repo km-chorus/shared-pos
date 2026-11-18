@@ -1,0 +1,29 @@
+/*
+ * Summary cards: the headline figures at the top of list and report pages, as separate cards.
+ * Built from the shared tokens, so each edition's brand colour applies automatically.
+ */
+.summary-cards { display: grid; grid-template-columns: repeat(var(--cards, 4), minmax(0, 1fr)); gap: 16px; }
+.summary-card { position: relative; display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px 18px 15px; border: 1px solid var(--border); border-radius: var(--radius-card); color: var(--text); background: var(--surface); box-shadow: var(--shadow-card); font: inherit; text-align: left; }
+.summary-card-top { display: flex; width: 100%; min-width: 0; align-items: center; gap: 10px; }
+.summary-card-icon { display: inline-grid; width: 32px; height: 32px; flex: none; place-items: center; border-radius: 8px; color: var(--muted); background: var(--raised); }
+.summary-card-icon.is-accent { color: var(--accent); background: var(--accent-soft); }
+.summary-card-icon.is-warning { color: var(--pill-warning-ink); background: var(--pill-warning-bg); }
+.summary-card-icon.is-danger { color: var(--pill-negative-ink); background: var(--pill-negative-bg); }
+.summary-card-label { overflow: hidden; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 550; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.summary-card-value { overflow: hidden; max-width: 100%; margin-top: 4px; font-size: 24px; font-weight: 650; line-height: 30px; letter-spacing: -0.01em; text-overflow: ellipsis; white-space: nowrap; }
+.summary-card-value.is-warning { color: var(--warning-ink); }
+.summary-card-value.is-danger { color: var(--negative); }
+.summary-card-value.is-muted { color: var(--muted); font-size: 18px; }
+.summary-card-value.is-text { display: -webkit-box; font-size: 16px; line-height: 22px; letter-spacing: 0; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.summary-card-note { overflow: hidden; max-width: 100%; color: var(--muted); font-size: var(--fs-small); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Cards that filter the list below. */
+.summary-card.is-filter { cursor: pointer; transition: border-color 120ms ease, background 120ms ease; }
+.summary-card.is-filter:hover { border-color: var(--control); background: var(--raised); }
+.summary-card.is-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.summary-card.is-selected, .summary-card.is-selected:hover { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.summary-card.is-selected .summary-card-note { color: var(--accent-hover); font-weight: 550; }
+
+@media (max-width: 1180px) {
+  .summary-cards { grid-template-columns: repeat(var(--cards-narrow, 3), minmax(0, 1fr)); }
+}

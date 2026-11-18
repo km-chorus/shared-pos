@@ -1,0 +1,11 @@
+/* Export menu used by Sales history. */
+.export-menu > summary.button { display: inline-flex; gap: 8px; }
+.export-menu.is-disabled > summary { opacity: 0.45; cursor: not-allowed; }
+.export-panel { width: 320px; padding: 12px; }
+.export-panel strong { padding: 0 6px 6px; }
+.export-option { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 8px 8px; border: 0; border-radius: var(--radius-control); color: var(--text); background: transparent; text-align: left; cursor: pointer; }
+.export-option:hover:not(:disabled) { background: var(--hover); }
+.export-option:disabled { opacity: 0.45; cursor: not-allowed; }
+.export-option-label { font-weight: 550; }
+.export-option-note { grid-column: 1; color: var(--muted); font-size: var(--fs-small); }
+.export-option-count { grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--muted); font-size: 13px; }

@@ -1,0 +1,39 @@
+{
+  "name": "dual-business-pos",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build --workspace @pos/shared-types && npm run build --workspace @pos/shared-validation",
+    "build:database": "npm run build --workspace @pos/database",
+    "build:workspace-packages": "npm run build --workspace @pos/shared-types && npm run build --workspace @pos/shared-validation && npm run build:database",
+    "build:api": "npm run build:shared && npm run build:database && npm run build --workspace @pos/api",
+    "build": "npm run build:api && npm run build --workspace @pos/desktop",
+    "dev": "npm run build:api && npm run dev --workspace @pos/desktop",
+    "typecheck": "npm run build:workspace-packages && npm run typecheck --workspaces --if-present",
+    "test": "npm run build:workspace-packages && npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "db:generate": "npm run generate --workspace @pos/database",
+    "db:validate": "npm run validate --workspace @pos/database",
+    "dev:api": "npm run build:workspace-packages && npm run dev --workspace @pos/api",
+    "dev:desktop": "npm run dev --workspace @pos/desktop",
+    "db:migrate:dev": "npm run migrate:dev --workspace @pos/database",
+    "db:migrate:deploy": "npm run migrate:deploy --workspace @pos/database",
+    "db:migrate:status": "npm run migrate:status --workspace @pos/database",
+    "db:check": "npm run build:workspace-packages && npm run db:check --workspace @pos/api",
+    "owner:setup": "npm run build:workspace-packages && npm run owner:setup --workspace @pos/api"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "concurrently": "^9.2.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22.12.0",
+    "npm": ">=10.9.0"
+  }
+}

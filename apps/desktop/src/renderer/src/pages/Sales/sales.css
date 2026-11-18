@@ -1,0 +1,52 @@
+/*
+ * Sales history — builds on the Stock management layout (stock.css): summary card, toolbars, tables.
+ */
+
+/* ---------- Header: title on the left, date range and export on the right ---------- */
+.sales-head { align-items: flex-start; flex-wrap: wrap; }
+.sales-range { flex-wrap: wrap; justify-content: flex-end; }
+.sales-range .filter-field select { min-width: 150px; }
+
+
+/* ---------- Table ---------- */
+.sales-table { min-width: 1040px; }
+.sales-table col.col-ref { width: 112px; }
+.sales-table col.col-when { width: 140px; }
+.sales-table col.col-qty { width: 56px; }
+.sales-table col.col-money { width: 108px; }
+.sales-table col.col-discount { width: 84px; }
+.sales-table col.col-method { width: 118px; }
+.sales-table col.col-status { width: 104px; }
+.sales-table col.col-actions { width: 88px; }
+.items-cell { display: flex; min-width: 0; align-items: center; gap: 6px; }
+.items-more { flex: none; padding: 0 6px; border-radius: 999px; color: var(--muted); background: var(--rule); font-size: var(--fs-small); font-weight: 600; line-height: 18px; }
+.method-tag { display: inline-flex; height: 22px; align-items: center; padding: 0 8px; border-radius: 6px; color: var(--pill-neutral-ink); background: var(--pill-neutral-bg); font-size: var(--fs-small); font-weight: 550; white-space: nowrap; }
+
+/* ---------- Details ---------- */
+.sale-details .title-line { display: flex; align-items: center; gap: 12px; }
+.sale-details-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 20px; }
+.sale-card { padding: 18px 20px 8px; }
+.sale-card .card-title { margin-bottom: 4px; }
+.sale-facts { margin: 0; }
+.sale-fact { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--rule); }
+.sale-fact:last-child { border-bottom: 0; }
+.sale-fact dt { color: var(--muted); }
+.sale-fact dd { margin: 0; font-weight: 550; text-align: right; overflow-wrap: anywhere; }
+.sale-grand { font-size: 18px; }
+.sale-section-head { padding: 18px 20px 14px; border-bottom: 1px solid var(--border); }
+.sale-section-head .card-title { margin-bottom: 2px; }
+.sale-section-head p { font-size: 13px; }
+.sale-section-empty { padding: 20px; color: var(--muted); }
+.sale-items-table { min-width: 760px; }
+.sale-items-table col.col-sku { width: 120px; }
+.sale-items-table col.col-qty { width: 96px; }
+.sale-items-table col.col-money { width: 130px; }
+.sale-batches-table { min-width: 640px; }
+.sale-batches-table col.col-batch { width: 180px; }
+.sale-batches-table col.col-qty { width: 160px; }
+.sale-batches-table col.col-expiry { width: 180px; }
+.sale-details .record-note { color: var(--muted); font-size: 13px; }
+
+@media (max-width: 1100px) {
+  .sale-details-grid { grid-template-columns: minmax(0, 1fr); }
+}

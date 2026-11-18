@@ -1,0 +1,1531 @@
+{
+ "url": "apps/desktop/out/renderer/index.html",
+ "at": "2026-11-15T23:22:38.895Z",
+ "allow": [],
+ "viewports": [
+  {
+   "width": 1440,
+   "height": 900,
+   "load": "load",
+   "screens": 2,
+   "filled": [
+    0.83,
+    0.89
+   ],
+   "motion": {
+    "elements": 2,
+    "css": 1,
+    "transitions": 1,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "page": {
+     "height": 918,
+     "screens": 1,
+     "words": 242,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 31,
+     "sections": 9,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "Dashboard",
+     "words": 1,
+     "chars": 9,
+     "lines": 1,
+     "size": 26,
+     "vw": 1.8,
+     "font": "Segoe UI Variable Text",
+     "weight": 650,
+     "tracking": -0.02,
+     "leading": 1.31,
+     "top": 84,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "Dashboard",
+     "words": 1,
+     "lines": 1,
+     "size": 26,
+     "font": "Segoe UI Variable Text"
+    },
+    "headings": [
+     {
+      "text": "GH₵87.50",
+      "words": 1,
+      "chars": 8,
+      "lines": 1,
+      "size": 44,
+      "vw": 3.1,
+      "font": "Segoe UI Variable Text",
+      "weight": 650,
+      "tracking": -0.025,
+      "leading": 1.18,
+      "upper": true,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.49,
+      "top": 229,
+      "tag": "strong",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 1,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": null,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Segoe UI Variable Text",
+       "share": 1,
+       "mono": false
+      }
+     ],
+     "familyCount": 1,
+     "sizes": [
+      12,
+      13,
+      14,
+      15,
+      20,
+      26,
+      44
+     ],
+     "sizeCount": 7,
+     "notLoaded": [],
+     "body": {
+      "font": "Segoe UI Variable Text",
+      "size": 13,
+      "leading": 1.54,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 6.4
+     },
+     "measureChars": 35,
+     "max": {
+      "size": 44,
+      "vw": 3.1,
+      "font": "Segoe UI Variable Text",
+      "text": "GH₵87.50"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.07,
+     "centerShare": 0,
+     "smallText": 20
+    },
+    "eyebrows": [
+     {
+      "text": "Today's sales",
+      "above": "GH₵87.50",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 15,
+      "top": 184
+     }
+    ],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f4f6f5",
+     "bodyBgHsl": {
+      "h": 150,
+      "s": 0.1,
+      "l": 0.96
+     },
+     "dark": false,
+     "sectionBgs": [
+      {
+       "color": "#f4f6f5",
+       "top": 0,
+       "hsl": {
+        "h": 150,
+        "s": 0.1,
+        "l": 0.96
+       }
+      }
+     ],
+     "textColors": [
+      {
+       "color": "#56625b",
+       "share": 0.48
+      },
+      {
+       "color": "#16201b",
+       "share": 0.28
+      },
+      {
+       "color": "#3e4a43",
+       "share": 0.11
+      },
+      {
+       "color": "#66716a",
+       "share": 0.04
+      },
+      {
+       "color": "#92400e",
+       "share": 0.03
+      }
+     ],
+     "button": {
+      "bg": "#ebf1ed",
+      "hsl": {
+       "h": 140,
+       "s": 0.18,
+       "l": 0.93
+      },
+      "fg": "#125638"
+     },
+     "lowContrast": []
+    },
+    "buttons": {
+     "count": 5,
+     "inHero": 5,
+     "radius": 8,
+     "height": 34,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": [
+      "Dashboard",
+      "Add product",
+      "New sale",
+      "View all transactions",
+      "View all stock alerts"
+     ]
+    },
+    "surfaces": {
+     "shadowStatic": 4,
+     "shadowOverlay": 2,
+     "shadowSamples": [
+      "section.card.sales-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px",
+      "section.card.inventory-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px",
+      "section.card.list-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px",
+      "section.card.list-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px"
+     ],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 17,
+     "hairlineSamples": [
+      "aside.app-sidebar 232px",
+      "header.app-topbar 1208px",
+      "dl.sales-facts 747px",
+      "div.card-head 747px",
+      "div.tx-row.tx-head 747px"
+     ],
+     "outlinedBoxes": 6,
+     "dashed": 0,
+     "blurred": 0,
+     "roundedBoxes": 6,
+     "boxRadius": 12,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": []
+    },
+    "heroMedia": [],
+    "nav": {
+     "links": 1,
+     "fixed": true,
+     "height": 900,
+     "floatingPill": false,
+     "blur": false
+    },
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "pageH": 918,
+    "margins": {
+     "left": 20,
+     "right": 53
+    },
+    "sections": [],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "Dashboard",
+      "size": 26,
+      "top": 84,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 285,
+      "n": 2
+     },
+     {
+      "x": 1054,
+      "n": 2
+     },
+     {
+      "x": 264,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 5,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0.05,
+    "voidBox": {
+     "x": 540,
+     "y": 120,
+     "w": 360,
+     "h": 180
+    }
+   },
+   "app": {
+    "viewport": {
+     "w": 1440,
+     "h": 900
+    },
+    "dark": false,
+    "ground": "#f4f6f5",
+    "sidebar": {
+     "w": 232,
+     "tag": "aside",
+     "links": 15,
+     "share": 0.16
+    },
+    "topbar": {
+     "h": 56
+    },
+    "canvas": {
+     "left": 32,
+     "right": 53
+    },
+    "hero": {
+     "text": "Dashboard",
+     "words": 1,
+     "chars": 9,
+     "lines": 1,
+     "size": 26,
+     "vw": 1.8,
+     "font": "Segoe UI Variable Text",
+     "weight": 650,
+     "tracking": -0.02,
+     "leading": 1.31,
+     "top": 84,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 5,
+     "firstScreen": 5,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 6,
+     "radii": [
+      [
+       12,
+       4
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 8,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 5,
+     "leftAligned": 0,
+     "figures": 1,
+     "tabularShare": 1,
+     "kpiMax": 20
+    },
+    "rows": {
+     "count": 6,
+     "median": 56
+    },
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.37,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      12,
+      13,
+      14,
+      15,
+      20,
+      26,
+      44
+     ]
+    },
+    "title": {
+     "text": "Dashboard",
+     "size": 26,
+     "top": 84
+    },
+    "colourShare": 0.003
+   },
+   "consoleErrors": []
+  },
+  {
+   "width": 768,
+   "height": 1024,
+   "load": "load",
+   "screens": 2,
+   "filled": [
+    0.77,
+    0.84
+   ],
+   "motion": {
+    "elements": 2,
+    "css": 1,
+    "transitions": 1,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 768,
+     "h": 1024
+    },
+    "page": {
+     "height": 1852,
+     "screens": 1.8,
+     "words": 209,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 31,
+     "sections": 9,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "Dashboard",
+     "words": 1,
+     "chars": 9,
+     "lines": 1,
+     "size": 26,
+     "vw": 3.4,
+     "font": "Segoe UI Variable Text",
+     "weight": 650,
+     "tracking": -0.02,
+     "leading": 1.31,
+     "top": 84,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "Dashboard",
+     "words": 1,
+     "lines": 1,
+     "size": 26,
+     "font": "Segoe UI Variable Text"
+    },
+    "headings": [
+     {
+      "text": "Dashboard",
+      "words": 1,
+      "chars": 9,
+      "lines": 1,
+      "size": 26,
+      "vw": 3.4,
+      "font": "Segoe UI Variable Text",
+      "weight": 650,
+      "tracking": -0.015,
+      "leading": 1.31,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "left",
+      "widthRatio": 0.17,
+      "top": 84,
+      "tag": "h1",
+      "kind": "heading"
+     },
+     {
+      "text": "GH₵87.50",
+      "words": 1,
+      "chars": 8,
+      "lines": 1,
+      "size": 44,
+      "vw": 5.7,
+      "font": "Segoe UI Variable Text",
+      "weight": 650,
+      "tracking": -0.025,
+      "leading": 1.18,
+      "upper": true,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.8,
+      "top": 287,
+      "tag": "strong",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 2,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": 1,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Segoe UI Variable Text",
+       "share": 1,
+       "mono": false
+      }
+     ],
+     "familyCount": 1,
+     "sizes": [
+      12,
+      13,
+      14,
+      15,
+      20,
+      26,
+      44
+     ],
+     "sizeCount": 7,
+     "notLoaded": [],
+     "body": {
+      "font": "Segoe UI Variable Text",
+      "size": 13,
+      "leading": 1.54,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 6.4
+     },
+     "measureChars": 35,
+     "max": {
+      "size": 44,
+      "vw": 5.7,
+      "font": "Segoe UI Variable Text",
+      "text": "GH₵87.50"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.09,
+     "centerShare": 0,
+     "smallText": 16
+    },
+    "eyebrows": [
+     {
+      "text": "Today's sales",
+      "above": "GH₵87.50",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 15,
+      "top": 242
+     }
+    ],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f4f6f5",
+     "bodyBgHsl": {
+      "h": 150,
+      "s": 0.1,
+      "l": 0.96
+     },
+     "dark": false,
+     "sectionBgs": [
+      {
+       "color": "#f4f6f5",
+       "top": 0,
+       "hsl": {
+        "h": 150,
+        "s": 0.1,
+        "l": 0.96
+       }
+      },
+      {
+       "color": "#ffffff",
+       "top": 222,
+       "hsl": {
+        "h": 0,
+        "s": 0,
+        "l": 1
+       }
+      }
+     ],
+     "textColors": [
+      {
+       "color": "#56625b",
+       "share": 0.55
+      },
+      {
+       "color": "#16201b",
+       "share": 0.31
+      },
+      {
+       "color": "#92400e",
+       "share": 0.04
+      },
+      {
+       "color": "#176b45",
+       "share": 0.03
+      },
+      {
+       "color": "#3e4a43",
+       "share": 0.03
+      }
+     ],
+     "button": {
+      "bg": "#ffffff",
+      "hsl": {
+       "h": 0,
+       "s": 0,
+       "l": 1
+      },
+      "fg": "#16201b"
+     },
+     "lowContrast": []
+    },
+    "buttons": {
+     "count": 4,
+     "inHero": 2,
+     "radius": 8,
+     "height": 34,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": [
+      "Add product",
+      "New sale"
+     ]
+    },
+    "surfaces": {
+     "shadowStatic": 4,
+     "shadowOverlay": 2,
+     "shadowSamples": [
+      "section.card.sales-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px",
+      "section.card.inventory-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px",
+      "section.card.list-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px",
+      "section.card.list-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px"
+     ],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 19,
+     "hairlineSamples": [
+      "aside.app-sidebar 68px",
+      "header.app-topbar 700px",
+      "dl.sales-facts 654px",
+      "div 654px",
+      "div 654px"
+     ],
+     "outlinedBoxes": 6,
+     "dashed": 0,
+     "blurred": 0,
+     "roundedBoxes": 6,
+     "boxRadius": 12,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": [
+      {
+       "count": 4,
+       "iconTopped": true,
+       "rounded": true,
+       "top": 222
+      }
+     ]
+    },
+    "heroMedia": [],
+    "nav": {
+     "links": 2,
+     "fixed": true,
+     "height": 1024,
+     "floatingPill": false,
+     "blur": false
+    },
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 768,
+     "h": 1024
+    },
+    "pageH": 1852,
+    "margins": {
+     "left": 90,
+     "right": 43
+    },
+    "sections": [
+     {
+      "sel": "section.card.sales-card",
+      "tag": "section",
+      "top": 222,
+      "height": 412,
+      "words": 23,
+      "media": 0,
+      "middle": 302,
+      "heading": {
+       "text": "GH₵87.50",
+       "size": 44,
+       "tag": "strong"
+      },
+      "left": 111,
+      "right": 43,
+      "textLeft": 111,
+      "textRight": 43,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "section.card.inventory-card",
+      "tag": "section",
+      "top": 654,
+      "height": 258,
+      "words": 20,
+      "media": 0,
+      "middle": 0,
+      "heading": {
+       "text": "Inventory",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 111,
+      "right": 480,
+      "textLeft": 111,
+      "textRight": 480,
+      "fullBleed": false,
+      "footer": false,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "section.card.list-card",
+      "tag": "section",
+      "top": 932,
+      "height": 424,
+      "words": 49,
+      "media": 0,
+      "middle": 68,
+      "heading": {
+       "text": "Recent transactions",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 111,
+      "right": 43,
+      "textLeft": 111,
+      "textRight": 43,
+      "fullBleed": false,
+      "footer": false,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "section.card.list-card",
+      "tag": "section",
+      "top": 1376,
+      "height": 428,
+      "words": 74,
+      "media": 0,
+      "middle": 144,
+      "heading": {
+       "text": "Needs attention",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 111,
+      "right": 43,
+      "textLeft": 111,
+      "textRight": 43,
+      "fullBleed": false,
+      "footer": true,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     }
+    ],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "Dashboard",
+      "size": 26,
+      "top": 84,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 111,
+      "n": 4
+     },
+     {
+      "x": 90,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 5,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0,
+    "voidBox": null
+   },
+   "app": {
+    "viewport": {
+     "w": 768,
+     "h": 1024
+    },
+    "dark": false,
+    "ground": "#f4f6f5",
+    "sidebar": {
+     "w": 68,
+     "tag": "aside",
+     "links": 15,
+     "share": 0.09
+    },
+    "topbar": {
+     "h": 56
+    },
+    "canvas": {
+     "left": 22,
+     "right": 43
+    },
+    "hero": {
+     "text": "Dashboard",
+     "words": 1,
+     "chars": 9,
+     "lines": 1,
+     "size": 26,
+     "vw": 3.4,
+     "font": "Segoe UI Variable Text",
+     "weight": 650,
+     "tracking": -0.02,
+     "leading": 1.31,
+     "top": 84,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 4,
+     "firstScreen": 3,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 7,
+     "radii": [
+      [
+       12,
+       4
+      ],
+      [
+       0,
+       3
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 8,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 5,
+     "leftAligned": 0,
+     "figures": 1,
+     "tabularShare": 1,
+     "kpiMax": 20
+    },
+    "rows": {
+     "count": 6,
+     "median": 56
+    },
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.4,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      12,
+      13,
+      14,
+      15,
+      20,
+      26,
+      44
+     ]
+    },
+    "title": {
+     "text": "Dashboard",
+     "size": 26,
+     "top": 84
+    },
+    "colourShare": 0.006
+   },
+   "consoleErrors": []
+  },
+  {
+   "width": 390,
+   "height": 844,
+   "load": "load",
+   "screens": 3,
+   "filled": [
+    0.79,
+    0.77,
+    0.77
+   ],
+   "motion": {
+    "elements": 2,
+    "css": 1,
+    "transitions": 1,
+    "scripted": 0,
+    "videos": 0,
+    "playingVideos": 0
+   },
+   "metrics": {
+    "viewport": {
+     "w": 760,
+     "h": 1645
+    },
+    "page": {
+     "height": 1852,
+     "screens": 1.1,
+     "words": 209,
+     "img": 0,
+     "video": 0,
+     "canvas": 0,
+     "svg": 31,
+     "sections": 9,
+     "horizontalOverflow": 0,
+     "overflowCulprits": [],
+     "uiFragments": 0,
+     "uiAbuse": false,
+     "realPictures": 0,
+     "videoCount": 0,
+     "uiPictures": 0,
+     "pictureSamples": [],
+     "blendText": 0,
+     "sideScrollers": 0,
+     "brokenImages": [],
+     "emoji": [],
+     "videosNoPoster": 0
+    },
+    "hero": {
+     "text": "Dashboard",
+     "words": 1,
+     "chars": 9,
+     "lines": 1,
+     "size": 26,
+     "vw": 3.4,
+     "font": "Segoe UI Variable Text",
+     "weight": 650,
+     "tracking": -0.02,
+     "leading": 1.31,
+     "top": 84,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "h1": {
+     "text": "Dashboard",
+     "words": 1,
+     "lines": 1,
+     "size": 26,
+     "font": "Segoe UI Variable Text"
+    },
+    "headings": [
+     {
+      "text": "Dashboard",
+      "words": 1,
+      "chars": 9,
+      "lines": 1,
+      "size": 26,
+      "vw": 3.4,
+      "font": "Segoe UI Variable Text",
+      "weight": 650,
+      "tracking": -0.015,
+      "leading": 1.31,
+      "upper": false,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "left",
+      "widthRatio": 0.17,
+      "top": 84,
+      "tag": "h1",
+      "kind": "heading"
+     },
+     {
+      "text": "GH₵87.50",
+      "words": 1,
+      "chars": 8,
+      "lines": 1,
+      "size": 44,
+      "vw": 5.8,
+      "font": "Segoe UI Variable Text",
+      "weight": 650,
+      "tracking": -0.025,
+      "leading": 1.18,
+      "upper": true,
+      "italic": false,
+      "mono": false,
+      "align": "left",
+      "position": "center",
+      "widthRatio": 0.8,
+      "top": 287,
+      "tag": "strong",
+      "kind": "heading"
+     }
+    ],
+    "headingSummary": {
+     "count": 2,
+     "maxLines": 1,
+     "over2Lines": 0,
+     "statements": 0,
+     "centered": 0,
+     "medianWords": 1,
+     "mixedFontHeadings": 0
+    },
+    "type": {
+     "families": [
+      {
+       "family": "Segoe UI Variable Text",
+       "share": 1,
+       "mono": false
+      }
+     ],
+     "familyCount": 1,
+     "sizes": [
+      12,
+      13,
+      14,
+      15,
+      20,
+      26,
+      44
+     ],
+     "sizeCount": 7,
+     "notLoaded": [],
+     "body": {
+      "font": "Segoe UI Variable Text",
+      "size": 13,
+      "leading": 1.54,
+      "weight": 400,
+      "tracking": 0,
+      "contrast": 6.4
+     },
+     "measureChars": 35,
+     "max": {
+      "size": 44,
+      "vw": 5.8,
+      "font": "Segoe UI Variable Text",
+      "text": "GH₵87.50"
+     },
+     "monoShare": 0,
+     "monoProseShare": 0,
+     "monoFamilies": [],
+     "monoSamples": [],
+     "microLabels": 0,
+     "microLabelShare": 0,
+     "microSamples": [],
+     "upperShare": 0.09,
+     "centerShare": 0,
+     "smallText": 16
+    },
+    "eyebrows": [
+     {
+      "text": "Today's sales",
+      "above": "GH₵87.50",
+      "upper": false,
+      "tracked": false,
+      "mono": false,
+      "pill": false,
+      "size": 15,
+      "top": 242
+     }
+    ],
+    "numbered": [],
+    "color": {
+     "bodyBg": "#f4f6f5",
+     "bodyBgHsl": {
+      "h": 150,
+      "s": 0.1,
+      "l": 0.96
+     },
+     "dark": false,
+     "sectionBgs": [
+      {
+       "color": "#f4f6f5",
+       "top": 0,
+       "hsl": {
+        "h": 150,
+        "s": 0.1,
+        "l": 0.96
+       }
+      }
+     ],
+     "textColors": [
+      {
+       "color": "#56625b",
+       "share": 0.55
+      },
+      {
+       "color": "#16201b",
+       "share": 0.31
+      },
+      {
+       "color": "#92400e",
+       "share": 0.04
+      },
+      {
+       "color": "#176b45",
+       "share": 0.03
+      },
+      {
+       "color": "#3e4a43",
+       "share": 0.03
+      }
+     ],
+     "button": {
+      "bg": "#ffffff",
+      "hsl": {
+       "h": 0,
+       "s": 0,
+       "l": 1
+      },
+      "fg": "#16201b"
+     },
+     "lowContrast": []
+    },
+    "buttons": {
+     "count": 4,
+     "inHero": 3,
+     "radius": 8,
+     "height": 34,
+     "withShadow": 0,
+     "withGradient": 0,
+     "mono": 0,
+     "upper": 0,
+     "heroLabels": [
+      "Add product",
+      "New sale",
+      "View all transactions"
+     ]
+    },
+    "surfaces": {
+     "shadowStatic": 4,
+     "shadowOverlay": 2,
+     "shadowSamples": [
+      "section.card.sales-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px",
+      "section.card.inventory-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px",
+      "section.card.list-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px",
+      "section.card.list-card → rgba(16, 24, 20, 0.05) 0px 1px 2px 0px, rgba(16, 24, 20, 0.03) 0px 1px 1px 0px"
+     ],
+     "gradients": 0,
+     "scrims": 0,
+     "gradientSamples": [],
+     "gradientText": 0,
+     "hairlines": 19,
+     "hairlineSamples": [
+      "aside.app-sidebar 68px",
+      "header.app-topbar 692px",
+      "dl.sales-facts 646px",
+      "div 646px",
+      "div 646px"
+     ],
+     "outlinedBoxes": 6,
+     "dashed": 0,
+     "blurred": 0,
+     "roundedBoxes": 6,
+     "boxRadius": 12,
+     "squareMedia": 0,
+     "roundedMedia": 0,
+     "mediaRadius": 0,
+     "textShadow": 0,
+     "cardRows": [
+      {
+       "count": 4,
+       "iconTopped": true,
+       "rounded": true,
+       "top": 222
+      }
+     ]
+    },
+    "heroMedia": [],
+    "nav": {
+     "links": 2,
+     "fixed": true,
+     "height": 844,
+     "floatingPill": false,
+     "blur": false
+    },
+    "fontsLoaded": []
+   },
+   "layout": {
+    "viewport": {
+     "w": 760,
+     "h": 1645
+    },
+    "pageH": 1852,
+    "margins": {
+     "left": 90,
+     "right": 43
+    },
+    "sections": [
+     {
+      "sel": "section.card.sales-card",
+      "tag": "section",
+      "top": 222,
+      "height": 412,
+      "words": 23,
+      "media": 0,
+      "middle": 294,
+      "heading": {
+       "text": "GH₵87.50",
+       "size": 44,
+       "tag": "strong"
+      },
+      "left": 111,
+      "right": 43,
+      "textLeft": 111,
+      "textRight": 43,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "section.card.inventory-card",
+      "tag": "section",
+      "top": 654,
+      "height": 258,
+      "words": 20,
+      "media": 0,
+      "middle": 0,
+      "heading": {
+       "text": "Inventory",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 111,
+      "right": 472,
+      "textLeft": 111,
+      "textRight": 472,
+      "fullBleed": false,
+      "footer": false,
+      "hero": true,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "section.card.list-card",
+      "tag": "section",
+      "top": 932,
+      "height": 424,
+      "words": 49,
+      "media": 0,
+      "middle": 64,
+      "heading": {
+       "text": "Recent transactions",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 111,
+      "right": 43,
+      "textLeft": 111,
+      "textRight": 43,
+      "fullBleed": false,
+      "footer": false,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     },
+     {
+      "sel": "section.card.list-card",
+      "tag": "section",
+      "top": 1376,
+      "height": 428,
+      "words": 74,
+      "media": 0,
+      "middle": 140,
+      "heading": {
+       "text": "Needs attention",
+       "size": 15,
+       "tag": "h2"
+      },
+      "left": 111,
+      "right": 43,
+      "textLeft": 111,
+      "textRight": 43,
+      "fullBleed": false,
+      "footer": true,
+      "hero": false,
+      "continues": false,
+      "pinned": false
+     }
+    ],
+    "gaps": [],
+    "h1s": [
+     {
+      "text": "Dashboard",
+      "size": 26,
+      "top": 84,
+      "firstScreen": true
+     }
+    ],
+    "edgeText": [],
+    "edges": [
+     {
+      "x": 111,
+      "n": 4
+     },
+     {
+      "x": 90,
+      "n": 1
+     }
+    ],
+    "leftBlocks": 5,
+    "bodySize": 13,
+    "stage": false,
+    "explains": false,
+    "slivers": [],
+    "voidShare": 0,
+    "voidBox": null
+   },
+   "app": {
+    "viewport": {
+     "w": 760,
+     "h": 1645
+    },
+    "dark": false,
+    "ground": "#f4f6f5",
+    "sidebar": null,
+    "topbar": null,
+    "canvas": {
+     "left": 10,
+     "right": 43
+    },
+    "hero": {
+     "text": "Dashboard",
+     "words": 1,
+     "chars": 9,
+     "lines": 1,
+     "size": 26,
+     "vw": 3.4,
+     "font": "Segoe UI Variable Text",
+     "weight": 650,
+     "tracking": -0.02,
+     "leading": 1.31,
+     "top": 84,
+     "tag": "h1",
+     "kind": "heading",
+     "align": "left",
+     "position": "left"
+    },
+    "charts": 0,
+    "layout": {
+     "panels": 4,
+     "firstScreen": 4,
+     "ragged": [],
+     "voids": []
+    },
+    "tiles": 0,
+    "panels": {
+     "count": 7,
+     "radii": [
+      [
+       12,
+       4
+      ],
+      [
+       0,
+       3
+      ]
+     ],
+     "heavyBorders": 0,
+     "borderSamples": [],
+     "heavyShadows": 0,
+     "softShadows": 8,
+     "shadowSamples": [],
+     "glass": 0
+    },
+    "chips": {
+     "count": 0,
+     "hues": 0,
+     "samples": []
+    },
+    "numbers": {
+     "cells": 5,
+     "leftAligned": 0,
+     "figures": 1,
+     "tabularShare": 1,
+     "kpiMax": 20
+    },
+    "rows": {
+     "count": 6,
+     "median": 56
+    },
+    "chartHues": 0,
+    "placeholders": [],
+    "type": {
+     "under13": 0.4,
+     "tiny": 0,
+     "tinySamples": [],
+     "sizes": [
+      12,
+      13,
+      14,
+      15,
+      20,
+      26,
+      44
+     ]
+    },
+    "title": {
+     "text": "Dashboard",
+     "size": 26,
+     "top": 84
+    },
+    "colourShare": 0.012
+   },
+   "consoleErrors": []
+  }
+ ],
+ "findings": [],
+ "images": [
+  {
+   "viewport": "desktop",
+   "width": 1440,
+   "fold": "C:\\Users\\jbgod\\Shared_pos\\.taste-skill\\after\\desktop-fold.jpg",
+   "pages": [
+    "C:\\Users\\jbgod\\Shared_pos\\.taste-skill\\after\\desktop-page-01.jpg"
+   ],
+   "film": []
+  },
+  {
+   "viewport": "tablet",
+   "width": 768,
+   "fold": "C:\\Users\\jbgod\\Shared_pos\\.taste-skill\\after\\tablet-fold.jpg",
+   "pages": [
+    "C:\\Users\\jbgod\\Shared_pos\\.taste-skill\\after\\tablet-page-01.jpg"
+   ],
+   "film": []
+  },
+  {
+   "viewport": "mobile",
+   "width": 390,
+   "fold": "C:\\Users\\jbgod\\Shared_pos\\.taste-skill\\after\\mobile-fold.jpg",
+   "pages": [
+    "C:\\Users\\jbgod\\Shared_pos\\.taste-skill\\after\\mobile-page-01.jpg"
+   ],
+   "film": []
+  }
+ ]
+}

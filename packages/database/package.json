@@ -1,0 +1,28 @@
+{
+  "name": "@pos/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "generate": "node scripts/prisma.mjs generate",
+    "validate": "node scripts/prisma.mjs validate",
+    "migrate:dev": "node scripts/prisma.mjs migrate dev",
+    "migrate:deploy": "node scripts/prisma.mjs migrate deploy",
+    "migrate:status": "node scripts/prisma.mjs migrate status"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.0"
+  },
+  "devDependencies": {
+    "prisma": "^6.19.0",
+    "typescript": "^5.9.3"
+  }
+}
