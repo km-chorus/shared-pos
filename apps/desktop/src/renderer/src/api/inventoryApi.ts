@@ -73,6 +73,11 @@ export function batchFromDto(dto: BatchDto): ProductBatch {
     unitCost: Number(dto.unitCost),
     receivedAt: dto.receivedAt,
     receiptId: dto.receiptReference ?? '',
+    status: dto.status,
+    sellingPrice: dto.sellingPrice === null ? null : Number(dto.sellingPrice),
+    supplierName: dto.supplierName,
+    initialQuantity: dto.initialQuantity,
+    version: dto.version,
   };
 }
 

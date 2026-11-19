@@ -38,6 +38,47 @@ Design details are in [BACKEND.md](BACKEND.md), section 6. This page is the chec
 - Audit rows: product create, update (changed field names, never values), activate and deactivate; stock receipts (reference, line and unit counts) and adjustments (reference, direction, quantity, category). Logs carry ids and references, not product text or prices.
 - Electron: `products:*` and `inventory:*` are fixed IPC channels with sender checks and argument shape and size checks; the page can't name a URL, method or database.
 
+## Batches and expiry (Task 17)
+
+- **Owner and validation:**
+  - Every `/api/v1/batches` route needs the signed-in owner and validates its params, query and body with Zod. Bodies are strict.
+  - Quantities, versions, ids and statuses can't be mass-assigned.
+  - Batch edits can change only descriptive fields (number, dates, price, supplier, status), and each needs a reason.
+- **Quantities and history:**
+  - Quantities change only through receiving, adjustments (a reason is required, and they can't go below zero) and the FEFO allocator, and each writes a movement.
+  - Movements are never updated or deleted. This is tested statically, and the database's foreign keys refuse to delete a batch that has history.
+- **Edits:**
+  - Edits check the version the owner saw (`BATCH_CHANGED` on a stale screen).
+  - Every edit is audited with each changed field's before and after values and the reason. Settings changes and allocations are audited too.
+- **Concurrency:** allocation locks the product row, then the batch rows, and each decrement re-checks the quantity in SQL. A test with 25 parallel deductions against 17 units gives exactly 17 successes and no negative stock.
+- **Safe queries:** sorting uses a fixed column list, and every other value is a bound parameter (Prisma tagged SQL).
+- **Business date:** expiry is judged on the server's business date, so a wrong computer clock or browser time zone can't make expired stock sellable. Quarantined and recalled batches are excluded everywhere stock is sold or counted as available.
+- **Bridge:** the 12 `batches:*` IPC channels check the sender and the shape of each argument (ids are UUIDs, bodies are flat).
+
+## Sales (Task 18)
+
+- **What the client sends:** only what is sold, how it was paid and the total it displayed. Prices, costs, batches, totals to record, receipt numbers and the cashier come from the server inside the transaction. Bodies are strict, so mass assignment (for example a `unitPrice` or `cashierId`) is refused.
+- **One transaction:** stock is never deducted without a recorded sale, and a sale is never recorded without its stock.
+- **Locks:** product and batch row locks make concurrent tills safe. A test with 16 parallel sales against 13 units gives 13 sales, no negative stock and unique receipt numbers.
+- **Duplicates:**
+  - A repeated checkout id returns the original sale.
+  - A reused Mobile Money transaction ID is refused (unique `(method, reference)`).
+  - Only Cash and Mobile Money are accepted, and Mobile Money needs the owner's confirmation.
+- **Records:** sales are owner-only, audited (`sales.complete`) and never edited or deleted. There are no such routes.
+
+## Reports and dashboard (Task 19)
+
+- **Read-only and owner-only:** every report and dashboard route needs the signed-in owner. There are no write routes.
+- **Strict filters:** every filter is a strict Zod schema:
+  - presets come from a fixed list, and dates must be real dates;
+  - custom ranges are at most 1,100 days;
+  - UUIDs only for product ids, and Cash or MoMo only for payment methods;
+  - unknown parameters are refused;
+  - pages hold at most 100 rows.
+- **Safe SQL:** queries are Prisma tagged SQL with bound parameters. Grouping and sort clauses come from fixed lists. SQL injection attempts in the filters are refused with 400 (tested).
+- **Trusted calculations:** financial figures are worked out only by the API from the recorded rows, never by the page. Every report reads only the installation's own database; the edition guard refuses the other edition's database.
+- **Exports:** CSV exports contain only what the owner's report already shows, and the filters apply to them.
+
 ## Configuration and secrets
 
 - `.env` is ignored by Git (tested); `.env.example` holds placeholders only.
@@ -55,6 +96,34 @@ Design details are in [BACKEND.md](BACKEND.md), section 6. This page is the chec
 - No delete route for backups. Retention deletes only files listed in this app's manifests, never on the USB drive, and never the last verified backup or a safety copy.
 - Restore requires the owner, a fresh preflight token (15 minutes) and the typed word RESTORE. Maintenance mode blocks every other request until the restored database is checked.
 
+## Google Drive off-site copies (Task 16C)
+
+- The only scope is `https://www.googleapis.com/auth/drive.file`, so the app sees only the files it created. The hidden `appDataFolder` is not used.
+- Sign-in is Google's installed-app flow in the owner's normal browser, never an embedded window. It uses PKCE (S256) and a random `state`, compared in constant time on a one-time 127.0.0.1 listener. `access_denied`, a wrong state, a timeout (5 minutes) or a cancel in the app all end the sign-in with nothing stored.
+- **Refresh token storage:**
+  - It is stored only encrypted by Windows (Electron `safeStorage`/DPAPI), in `google-drive-token.json` in the app's userData folder. If Windows protection is unavailable, it is kept for the session only.
+  - It goes from main to the API over the parent-child channel. It never goes over HTTP and never reaches the renderer.
+  - Access tokens live only in the API process's memory.
+- The OAuth client ID and secret come from `.env` (`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`), never from the source. For a desktop client Google treats the secret as non-confidential; PKCE and the owner's own sign-in are the protection.
+- Only encrypted `.posbk` files are uploaded. Their protection does not depend on DPAPI or safeStorage: on a replacement computer the recovery password alone (through scrypt) opens them.
+- Each upload is verified: its size and Drive's SHA-256 must match the local checksum. A mismatching copy is deleted and uploaded again. Downloads for restore are verified the same way, before the normal tamper check and restore.
+- A resumable upload session address (from Google, or resumed from the queue file) must be on Drive's own upload endpoint, so a tampered response or queue file cannot send the backup elsewhere. Main opens only Google's own sign-in address in the browser.
+- Disconnect revokes the token at Google (best effort) and deletes it locally. Backups already in Drive are left in place. A revoked or expired token shows "Reconnect needed" and pauses uploads.
+- Tokens, codes, verifiers and passwords are never logged. The API's log redaction covers token fields, and the OAuth and IPC files contain no logging (tested).
+
+## Installed app and its own MySQL (packaging readiness)
+
+- **Network:** MySQL listens on 127.0.0.1 only, on a port chosen at each start; it was confirmed unreachable from the network address. The local API is the same (tested in Task 19).
+- **No option files:** MySQL reads none (`--no-defaults`). File import and export (`LOCAL INFILE`, `secure_file_priv`) and the X Protocol are off.
+- **Root password:** random (24 bytes), made on first run and kept only encrypted by Windows for this user (DPAPI via `safeStorage`). It isn't written in plain text anywhere.
+  - The first-run SQL file holding it is deleted when the server stops.
+  - Client tools get it through a private options file that is always deleted.
+  - It is never logged or passed on a command line. The API receives the database URL through its environment, as before.
+- **Support logs** hold only the app's own messages and the API's redacted log (tested: no password, token, client secret or database URL).
+- **Updates never lose data:** a copy is taken before any database change and put back if the change fails. A database newer than the app is refused, not used.
+- **Settings API:** strict Zod schema; the logo must be a PNG, JPEG or WebP data URL under 300 KB; owner only; audited (`settings.update`).
+- **Google OAuth client:** comes from the build computer's environment and is written into the installed app's metadata, never into source.
+
 ## Database safety
 
 - Prisma commands run through a wrapper that refuses `migrate reset`, `--force-reset` and `--accept-data-loss`.
@@ -64,5 +133,5 @@ Design details are in [BACKEND.md](BACKEND.md), section 6. This page is the chec
 ## Remaining work
 
 - Wire the sign-in and first-run screens to the bridge; password change and owner recovery.
-- MySQL account provisioning in the installer (including the backup scratch-database grant), installer hardening, dependency audit.
+- Code signing (without a certificate, Windows SmartScreen warns on first install), dependency audit.
 - A program running as the same Windows user can read the API process's environment (and so the client secret). Protection from local malware is out of scope.

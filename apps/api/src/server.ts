@@ -1,15 +1,26 @@
 import { createServer, type Server } from 'node:http';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createApp } from './app.js';
 import { loadConfig } from './config/environment.js';
 import { createDatabaseGateway } from './database/database.js';
 import { createLogger } from './logging/logger.js';
+import { MigrationError, migrateToLatest } from './database/migrate.js';
 import { keyIdOf } from './modules/backup/backup.crypto.js';
 import type { BackupService } from './modules/backup/backup.service.js';
 import type { CloudBackupService } from './modules/backup/cloud/cloud.service.js';
 
 /** The API listens on IPv4 loopback only, never on a network interface. */
 export const BIND_ADDRESS = '127.0.0.1';
+
+/** The migrations folder in the source tree (development). The packaged app always passes MIGRATIONS_DIR. */
+const DEFAULT_MIGRATIONS_DIR = fileURLToPath(new URL('../../../packages/database/prisma/migrations', import.meta.url));
+
+/**
+ * Exit codes the desktop app acts on: 3 = a database update failed (it puts back its copy of the database),
+ * 4 = the database is newer than this app.
+ */
+export const EXIT_MIGRATION_FAILED = 3;
+export const EXIT_DATABASE_NEWER = 4;
 
 /**
  * Starts the local API. A database that is missing or down does not stop the API: health reports it,
@@ -28,6 +39,11 @@ export async function startServer(environment: NodeJS.ProcessEnv = process.env):
 
   // Backup folders, leftovers of an interrupted run, and an interrupted restore (which keeps changes paused).
   await app.services.backups.init().catch((error: Error) => logger.error({ err: error.message }, 'Backup folder could not be prepared'));
+
+  // The packaged app updates its own database before anything else touches it. A failure stops start-up.
+  if (config.AUTO_MIGRATE && config.DATABASE_URL) {
+    await migrateToLatest({ databaseUrl: config.DATABASE_URL, migrationsDir: config.MIGRATIONS_DIR ?? DEFAULT_MIGRATIONS_DIR, mysqlBinDir: config.MYSQL_BIN_DIR, logger });
+  }
 
   const databaseState = await database.status();
   logger.info({ database: databaseState }, 'Database check');
@@ -94,7 +110,13 @@ if (entryPath && import.meta.url === pathToFileURL(entryPath).href) {
     })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : 'Unknown start-up error';
-      process.stderr.write(`API start-up failed: ${message}\n`);
-      process.exitCode = 1;
+      const code = error instanceof MigrationError
+        ? (error.code === 'DATABASE_NEWER' ? EXIT_DATABASE_NEWER : EXIT_MIGRATION_FAILED)
+        : 1;
+      // Exit for certain: open handles (the backup folder watcher, the logger) would otherwise keep a failed
+      // API alive, and the desktop app waits for this exit code to roll back or explain what happened.
+      const exit = () => process.exit(code);
+      setTimeout(exit, 1000).unref();
+      process.stderr.write(`API start-up failed: ${message}\n`, exit);
     });
 }

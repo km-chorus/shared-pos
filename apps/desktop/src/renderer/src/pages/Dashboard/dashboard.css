@@ -31,7 +31,7 @@
 .sales-caption { margin-top: 6px; color: var(--muted); }
 .sales-caption .num { color: var(--text); font-weight: 600; }
 .sales-methods { margin-top: 2px; font-size: 13px; }
-.sales-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: auto 0 0; border-top: 1px solid var(--border); background: var(--raised); border-radius: 0 0 var(--radius-card) var(--radius-card); }
+.sales-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: auto 0 0; border-top: 1px solid var(--border); background: var(--raised); border-radius: 0 0 var(--radius-card) var(--radius-card); }
 .sales-facts > div { min-width: 0; padding: 14px 20px 16px; }
 .sales-facts > div + div { border-left: 1px solid var(--border); }
 .sales-facts dt { overflow: hidden; color: var(--muted); font-size: 13px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
@@ -101,3 +101,7 @@ a.tx-receipt:hover { color: var(--accent); }
   .sales-facts > div + div { border-top: 1px solid var(--border); border-left: 0; }
   .tx-row { grid-template-columns: minmax(0, 1fr) 112px 44px 100px; gap: 12px; }
 }
+
+/* Comparisons under a figure: today vs yesterday, this week and month vs the last. */
+.sales-compare { margin-top: 2px; }
+.sales-facts dd.fact-compare { margin: 2px 0 0; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 16px; }

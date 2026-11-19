@@ -3,15 +3,15 @@ import type { RuntimeStatus } from '@pos/shared-types';
 import { SectionFrame, SettingsCard } from '../components/SectionFrame.js';
 import { edition } from '../../../edition/edition.js';
 
-/** The version is set when the app is packaged; this preview build carries a placeholder. */
-export const APP_VERSION = '0.1.0 (preview)';
+/** The version in apps/desktop/package.json, set at build time. */
+export const APP_VERSION = __APP_VERSION__;
 
 /** What the local service reports about its database, in plain words. Never a path or a connection string. */
 export function describeDatabase(status: RuntimeStatus | null | 'checking'): string {
   if (status === 'checking') return 'Checking…';
   if (!status || status.api === 'offline') return 'Unknown: the local service is not answering';
   switch (status.database) {
-    case 'connected': return 'Connected (MySQL on this computer). Products are saved; stock, batches and sales are saved in a later update.';
+    case 'connected': return 'Connected (MySQL on this computer). Products, stock, batches and sales are all saved in the database.';
     case 'not-configured': return 'Not configured: set DATABASE_URL in the .env file';
     case 'edition-mismatch': return 'Refused: this database belongs to the other edition';
     default: return 'Not available: check that the MySQL service is running';

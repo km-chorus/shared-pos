@@ -10,7 +10,8 @@
     "test": "vitest run",
     "start": "node dist/server.js",
     "db:check": "node --env-file-if-exists=../../.env --import tsx src/scripts/db-check.ts",
-    "owner:setup": "node --env-file-if-exists=../../.env --import tsx src/scripts/owner-setup.ts"
+    "owner:setup": "node --env-file-if-exists=../../.env --import tsx src/scripts/owner-setup.ts",
+    "bundle": "node scripts/bundle.mjs"
   },
   "dependencies": {
     "@pos/database": "0.1.0",
@@ -24,6 +25,7 @@
   "devDependencies": {
     "@types/express": "^5.0.3",
     "@types/supertest": "^6.0.3",
+    "esbuild": "^0.28.2",
     "supertest": "^7.1.4",
     "tsx": "^4.20.6"
   }

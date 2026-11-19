@@ -2,7 +2,7 @@
 
 One shared codebase, two separately installed editions: **MedStock — Drug Store** and **AgroStock — Agro-Chemicals**. Products (Task 14) and stock (Task 15) are saved in each installation's MySQL database through the local API. Backups (Task 16) are encrypted, verified, scheduled daily and copied to a USB drive. Sales and reports still work on session data until their own milestones.
 
-Last updated: 2026-11-18 (Task 16)
+Last updated: 2026-11-19 (packaging readiness)
 
 ## Status
 
@@ -22,6 +22,203 @@ Last updated: 2026-11-18 (Task 16)
 | 14 | Product management API and screens connected to MySQL | Both | Done (live screen walk-through not run; see below) |
 | 15 | Inventory and stock management API and screens connected to MySQL | Both | Done |
 | 16 | Backup, restore and disaster recovery | Both | Done, awaiting review (live click-through and the owner's MySQL grant still to do) |
+| 16C | Google Drive off-site backups (encrypted uploads, queue, cloud restore) | Both | Done, awaiting review (tested against a local fake of Google only; real Google account not yet tried) |
+| 17 | Batch management and expiry tracking (batch API, expiry monitoring, FEFO allocator, screens on real data) | Both | Done, awaiting review (live screen walk-through not run) |
+| 18 | Point-of-sale sales saved to the database (checkout API, idempotent, FEFO batches, Cash/MoMo, sales history API) | Both | Done, awaiting review (live till walk-through not run) |
+| 19 | Dashboard, reports and financial analytics on the database | Both | Done, awaiting review (live screen walk-through not run) |
+| 20 | Packaging readiness: installers, the app's own MySQL, automatic updates with rollback, shop settings in the database | Both | Done, awaiting review (installers built; not yet installed on a clean shop PC) |
+
+## Task 20 — Packaging readiness (2026-11-19)
+
+How it works: [ARCHITECTURE.md](ARCHITECTURE.md#build-and-packaging-packaging-readiness). How to build, install and support it: [PACKAGING_AND_DEPLOYMENT.md](PACKAGING_AND_DEPLOYMENT.md).
+
+- **Problems found by the readiness check, all fixed:**
+  1. The packaged API couldn't load its libraries.
+  2. Prisma's engine was missing from the package.
+  3. An installed app had no configuration.
+  4. Migrations were never applied automatically.
+  5. Startup failures closed the app silently.
+  6. Shop settings lived only in the window's local storage.
+  7. The Electron version was a range.
+- **Now:**
+  - one installer per edition (`MedStock Drug Store Setup 0.1.0.exe`, `AgroStock Agro-Chemicals Setup 0.1.0.exe`, 122 MB each), each with its edition's icon;
+  - its own MySQL 8.4, set up on first run;
+  - database updates applied at start-up, with a copy taken first and put back on failure;
+  - plain-language messages, with details in support logs;
+  - automatic restart of MySQL and the API;
+  - one copy at a time;
+  - shop settings kept in the database, so they're included in backups;
+  - the version shown in About.
+
+### Verified (actually run)
+
+- **Totals:** `npm test` gives 231 API, 345 desktop and 5 shared tests, all passing. Typecheck, lint and `db:validate` pass.
+- **New tests:**
+  - **Automatic updates (6):** an empty database gets every table; an update adds only the new migration and keeps the data; a newer database is refused; a failing migration is not recorded; an unreachable database is reported.
+  - **Settings API (4).**
+  - **Settings bridge (2).**
+  - **Settings conversion (4).**
+  - **Bundled MySQL (5),** including a real server: first run, protected password, restart with data kept, and a copy put back after a simulated failed update.
+- **Prisma agrees with the automatic updates:** `prisma migrate status` says "up to date", and `migrate diff` against `schema.prisma` finds no difference.
+- **The packaged Drug Store app, driven through its own window bridge (24 of 24 checks):**
+  - first install in 30 s;
+  - owner setup, a product, a delivery, a sale, the dashboard and shop settings;
+  - opening it twice keeps one copy;
+  - MySQL killed, then restarted by itself with the sales still there;
+  - clean quit with MySQL stopped;
+  - second start in 4 s with sales and settings kept;
+  - an update applied after a copy;
+  - a failing update rolled back in 6 s, with a plain message, after which the app opens with every record;
+  - an older app refuses newer records.
+- **Both packaged editions (6 of 6 each):** their own database; recovery key kept by Windows; backup with the bundled mysqldump; full restore test; the file on disk is encrypted.
+- **Not done:**
+  - installing the .exe on a clean shop PC;
+  - code signing;
+  - a click-through of the screens in the installed app.
+
+## Task 19 — Dashboard, reports and financial analytics (2026-11-19)
+
+Calculations, date handling and the API are described in [ARCHITECTURE.md](ARCHITECTURE.md#dashboard-reports-and-financial-analytics-task-19).
+
+- **Inspection.** Sales were not being saved, so Task 18 was built first. Existing data covers the financial figures:
+  - historical prices and per-batch costs on each sale (`sale_item_allocations`);
+  - confirmed payments;
+  - batch costs and the movement ledger.
+
+  Discounts are always 0 because no discount policy exists. Outstanding balances are computed but are 0, because the till takes full payment. The dashboard and reports previously worked out their figures in the page from loaded sales and stock.
+- **API** (`apps/api/src/modules/reports/`):
+  - dashboard summary with today vs yesterday, this week vs last week, this month vs last month; sales overview; top products;
+  - sales by period, transaction, product and payment method;
+  - a financial report comparing with the previous period;
+  - inventory valuation and stock levels; movements; expiry (from the batch service);
+  - product performance: top 10 by quantity, sales and profit; slow-moving; unsold; a trend for one product.
+
+  Date presets are resolved for the business date, and every total is added up in MySQL.
+- **Screens** (no redesign):
+  - **Dashboard:** today's net sales, transactions, gross profit, the change against yesterday, this week and month against the last, outstanding (shown only when not zero), stock counts and the attention list, all from the API.
+  - **Reports:** each of the five reports loads from the API with the URL's filters.
+    - **Sales:** net and gross sales, discounts, amount collected and outstanding, cost of goods sold, profit and margin. The comparison with the previous period shows when no product or payment filter is set.
+    - **Products:** a "Highest gross profit" ranking was added, and the products table gains cost, profit and margin columns. The slow-moving list now includes unsold products.
+    - **Inventory:** stock on hand includes quarantined and recalled units, and the valuation method is shown; movements are listed per product.
+  - New date presets: last month and this year.
+  - Loading and error (with Try again) states throughout. CSV export works as before, from the service's rows.
+
+### Verified (actually run, MySQL 8.4.9 throwaway server)
+
+- **Totals:** `npm test` gives 221 API, 330 desktop and 5 shared tests, all passing. Typecheck, lint, build and `db:validate` pass.
+- **12 new API tests**, on sales made through the real checkout on chosen days:
+  - today's gross, net, collected, outstanding, COGS, profit and margin;
+  - every period reconciled against the sale, allocation and payment rows; weekly (Monday-start) and monthly grouping;
+  - filters by range, method and product (line-level); transaction paging;
+  - payment shares and the daily split;
+  - previous-period comparison and stock value at batch cost;
+  - product rankings with a deactivated product still listed; slow-moving and unsold products; trend;
+  - inventory status filters, and movement totals equal to the ledger;
+  - dashboard figures for every comparison;
+  - grouping by local day (a 23:30 UTC sale moves to the next day in Africa/Lagos);
+  - validation and injection attempts refused; owner only;
+  - 3,000 seeded sales summed exactly in about 0.2–0.3 s (the first version took 82 s; the queries were rewritten);
+  - Agro-Chemicals reports covering only its own data.
+- **New desktop tests:** adapters and CSV exports of the service's rows; static checks that the dashboard and report pages no longer compute figures; 2 bridge tests; 1 end-to-end test (a till sale appears on the Dashboard, in the Sales report and in the CSV export).
+- **Not verified:** a live walk-through of the updated Dashboard and Reports screens.
+
+## Task 18 — Point-of-sale sales saved to the database (2026-11-19)
+
+Found while inspecting for Task 19: POS sales were recorded only in the open window and were lost on restart, so database reports would always have been empty. On the owner's decision, this was built before Task 19.
+
+- **API** (`apps/api/src/modules/sales/`):
+  - `POST /sales`: one transaction per checkout, idempotent by checkout id, FEFO batches through the Task 17 allocator (now split into `planLocked` and `applyPlan`), batch-specific prices, Cash/MoMo rules, the `DS-` or `AG-` receipt counter, SALE movements and an audit entry.
+  - `GET /sales` and `GET /sales/:id`.
+  - No schema change: the existing `sales`, `sale_items`, `sale_item_allocations` and `payments` tables are used.
+- **Business dates:** `businessDayStart` and `businessRange` turn business dates into time ranges in the business time zone, for date filters.
+- **POS:**
+  - Checkout calls the service and waits; the button shows "Recording sale…" meanwhile.
+  - Checkout ids are UUIDs.
+  - The cart prices batches exactly as the service does.
+  - If stock or prices changed, the window's stock is refreshed and the reason is shown.
+- **Store:** recorded sales (newest 5,000) load at start-up, so Sales History, sale details, receipts reprint, the Dashboard and Reports now show saved sales instead of session-only ones.
+
+### Verified (actually run, MySQL 8.4.9 throwaway server)
+
+- **Totals:** `npm test` gives 209 API, 323 desktop and 5 shared tests, all passing. Typecheck, lint, build and `db:validate` pass.
+- **10 new API tests:**
+  - a cash sale over two batches, with the right costs (4.40 average), change, movements and audit;
+  - Mobile Money confirmation, and a reused transaction ID refused;
+  - three parallel submissions of one checkout giving one sale;
+  - short cash, short stock, inactive product, changed price and unknown fields refused with nothing changed;
+  - quarantined stock never sold;
+  - batch price as a separate line;
+  - 16 tills racing for 13 units;
+  - list by date, method and search, with totals;
+  - owner only, with no edit or delete;
+  - Agro: FIFO for undated fertilizer and `AG-` receipts.
+- **Desktop tests:** 2 bridge tests, 1 cart-pricing test, and 1 end-to-end checkout (POS rules, then bridge, then API, then MySQL), including a replayed sale.
+- **Not verified:** a live checkout at the real till, and printing.
+
+## Task 17 — Batch management and expiry tracking (2026-11-19)
+
+Design and API: [ARCHITECTURE.md](ARCHITECTURE.md#batch-management-and-expiry-task-17). Security: [SECURITY.md](SECURITY.md#batches-and-expiry-task-17).
+
+- **Inspection first.** Task 15 was complete: receiving, adjustments, the movement ledger and product row locking. Batches already existed with a per-product unique number and FEFO indexes, and these were reused rather than rebuilt. What was missing:
+  - batch status, batch selling price, supplier and initial quantity;
+  - a batches API, server-side expiry and warning bands, and a transactional FEFO allocator;
+  - screens that didn't depend on the computer's clock.
+- **Migration `20261119090000_batch_management` (additive).** Written by hand and checked on a scratch database holding Task 15-style rows.
+  - New columns: `initialQuantity`, `sellingPrice`, `supplierName` and `status` (ACTIVE, QUARANTINED, RECALLED).
+  - Existing rows are filled in from each batch's first delivery movement.
+  - Two indexes and two CHECK constraints are added. `prisma migrate diff` shows no drift.
+- **Service.** `apps/api/src/modules/batches/` contains:
+  - `expiry.ts`: the pure rules for business date, expiry state, bands and FEFO;
+  - the repository: server-side list, summary and valuation SQL;
+  - the service: create through receiving, edit with version and reason, adjust through Stock management, settings, the allocation preview, and `deductFefo` for the coming POS work;
+  - the routes.
+- **Receiving.** Each line may carry a batch selling price. The receipt's supplier is stored on new batches. More of a quarantined or recalled lot can't be received. `POST /batches` refuses an existing batch number.
+- **Sellable stock.** Quarantined and recalled batches no longer count as available, in the API's stock figures or on the Stock and POS screens.
+- **Screens.** No redesign. The Batch & Expiry list, filters, sorting and paging now run on the server, and the summary cards and alert groups (expired, 7, 30, 60, 90 days) come from the service. The status filter adds Quarantined and Recalled. Batch details show:
+  - the service's expiry status and days remaining;
+  - FEFO position, siblings in selling order, and the full history with running balance;
+  - edition-specific facts (Drug Store: purchase cost and selling price; Agro-Chemicals: unit cost and packaging);
+  - an **Edit details** dialog for number, dates, price, supplier and status, with a reason.
+
+  Settings → Inventory has a fourth "final warning" field (7 days) and saves the periods to the service.
+
+### Verified (actually run, MySQL 8.4.9 throwaway server)
+
+- **Test totals:** `npm test` gives 198 API, 315 desktop and 5 shared-validation tests, all passing. Typecheck, lint, build and `db:validate` pass.
+- **New API tests:**
+  - 12 unit tests: business date across time zones, day counts, states, bands, sellability, FEFO order and ties, splitting, shortfall;
+  - 19 integration tests on both editions: create with movement and audit; duplicate numbers; field, date and mass-assignment validation; expiry detection and the 7/30/60/90 bands; server filters and sorting; configurable periods; edits with audit, stale version and duplicate rename; quarantine and recall removing stock from sale; adjustments with reason and no negative stock; running history; no delete; owner-only routes; FEFO preview and deduction across batches; expired stock excluded; 25 concurrent deductions against 17 units giving exactly 17; competing multi-batch deductions; Agro products without expiry (never expired, FIFO); Agro recall; a Drug Store installation refused on the Agro database;
+  - 1 static test: no code edits or deletes movements or deletes batches.
+- **New desktop tests:** 4 bridge tests, 5 mapping and static tests (the screens no longer compute expiry themselves), 1 test for held batches on the POS and Stock screens, and 3 end-to-end tests (renderer, then bridge, then API, then MySQL) for both editions.
+- **Backup test limit:** the backup test that restores a first-migration backup and replays every migration now takes about 20 s, so its limit was raised to 60 s. No query was waiting.
+- **Not verified:** a live click-through of the updated screens. Your own databases also still need `npm run db:migrate:deploy` (additive; nothing is deleted).
+
+## Task 16C — Google Drive off-site backups (2026-11-18)
+
+Setup and owner's guide: [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md).
+
+- **Sign-in:** Electron main runs Google's installed-app flow: loopback redirect, PKCE S256, state, `drive.file` only, offline access. The refresh token is kept with `safeStorage` and handed to the API over `parentPort`. Connect, cancel, disconnect (which revokes access) and "Reconnect needed" are all handled.
+- **Uploads:** the API queues each verified backup in `cloud.json`. Pre-restore safety copies are not queued. Uploads are resumable, in 8 MiB chunks, and resume after a restart. Retries back off exponentially, from 30 s up to 1 h (6 h when the Drive is full). A backupId tag prevents duplicates, and each upload is checked by size and SHA-256. Uploads pause during maintenance and never block the POS.
+- **Folders:** `Retail POS Backups/<Drug Store|Agro-Chemicals>/Daily Backups`. They are found by hidden tags and recreated if deleted.
+- **Restore:** the Drive list shows only this edition's own folder. A chosen backup is downloaded and verified, then goes through the existing preflight, safety backup and restore.
+- **Screen:** *Settings → Backup & Restore → Google Drive (off-site copy)* shows the state, account, folder, last upload, waiting, failed and uploaded counts, progress, storage and the last problem. Its buttons are Connect, Cancel sign-in, Upload now, Retry failed uploads and Disconnect. The backup list has a Google Drive column, and Restore has "From Google Drive…".
+- **Fix found on the way:** the maintenance guard compared `request.path`, which lacks `/api/v1`, so restore-progress polling was blocked during a restore. It now uses the original URL, and a regression test was added.
+
+### Verified (actually run)
+
+- **API:** 14 cloud integration tests against a local fake Google (`fakeGoogle.ts`) covering:
+  - connect, folder creation and edition isolation;
+  - a chunked upload resuming after a dropped chunk;
+  - duplicate prevention;
+  - refresh of an expired access token, revocation leading to reconnect-needed, quota and backoff;
+  - a corrupt upload deleted and retried, and a corrupt download refused;
+  - cloud restore end to end on MySQL 8.4.
+
+  Also 2 maintenance-guard tests.
+- **Desktop sign-in:** 12 tests covering PKCE verified by the fake token endpoint, state mismatch, access_denied, timeout and cancel, a missing refresh token, revoke, protected token storage and the session-only fallback.
+- **Desktop cloud IPC:** 11 tests covering sender checks, argument checks and that tokens are never returned to the page.
+- **Renderer:** 10 tests covering the status wording, no false "Connected" and no tokens in the page. The security test now covers the 8 new channels.
+- **Not verified:** a real Google account and Google Cloud project (no credentials were available or invented), and a live click-through of the new card.
 
 ## Task 16 — Backup, restore and disaster recovery (2026-11-18)
 
@@ -161,8 +358,8 @@ Details: [BACKEND.md](BACKEND.md).
 
 ## Open items
 
-1. **Point of sale is still session-only (Task 17).** Products and stock come from the database, but a sale completed at the point of sale changes stock only in the open window; nothing is saved, and the database's stock is unchanged after a restart. Don't rely on POS sales until Task 17.
-2. **Batch & Expiry (Task 16).** Stock records already carry batch numbers and expiry dates (receiving needs them for products that track them), and expired stock is excluded from available stock. Batch screens read the real records, but batch editing, write-offs and earliest-expiry-first selling come in Task 16.
+1. **Point of sale saves sales (done in Task 18).** Refunds, cancellations and discounts are not built yet. Sales History still filters the loaded sales in the window (newest 5,000); the Dashboard and Reports are worked out in the database (Task 19).
+2. **Batch & Expiry (done in Task 17).** Batch editing, quarantine and recall, server-side expiry monitoring and the FEFO allocator are in place. Point-of-sale checkout still has to call the allocator (`deductFefo`) when POS sales are saved to the database.
 3. **Live click-through not run for Tasks 14 and 15.** Everything below the screens is tested end to end, but the Product and Stock screens were not clicked through in the running app. Recommended before relying on them: add a product, receive stock, adjust it, and check the movement history.
 4. **Loading limits.** Screens that still compute from in-memory data load at most 5,000 products, 20,000 stock records and the 5,000 most recent movements, and say so when there are more. The Product list and the Stock movement history page through the database and have no such limit.
 5. **Package sizes are separate products.** A 1 L and a 5 L bottle are two SKUs with their own stock and prices; there is no unit conversion. Confirm with the owner.
@@ -172,4 +369,5 @@ Details: [BACKEND.md](BACKEND.md).
 9. **Apply the new migrations to the real databases.** After pulling Task 14 and 15, close the app and run `npm run db:migrate:deploy` then `npm run db:check` (for `drug_store_db`, and for `agro_chemicals_db` when that edition is used).
 10. **Decided and closed:** product attributes as edition-specific columns (Task 13); Purchases left out of both editions (Task 13b).
 11. **Backups need two things from the owner:** set the recovery password in Settings, and run the scratch-database GRANT for the app's MySQL account (BACKUP_AND_RECOVERY.md, Part C). Until the password is set, no backups run; without the grant, restore-tests and restores are refused.
-12. **Packaging:** the installer must ship the Prisma migrations folder (`MIGRATIONS_DIR`) so restored older backups can be brought up to date.
+12. **Packaging (Task 20):** done: the installer ships the migrations, its own MySQL and the bundled API. Still to do: code signing, a publisher name in `apps/desktop/package.json`, and a test install on a clean PC.
+13. **Backups in the installed app** need only the recovery password: the app's own MySQL account already has the scratch-database rights (item 11's GRANT applies to development set-ups only).

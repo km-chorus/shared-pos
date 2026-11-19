@@ -12,7 +12,6 @@ import { ProductsReport } from './components/ProductsReport.js';
 import { ReportFilters } from './components/ReportFilters.js';
 import { SalesReport } from './components/SalesReport.js';
 import type { ReportBodyProps } from './components/reportBody.js';
-import { saleFacts } from './utils/reports.js';
 import { rangeLabel, rangeSlug, readReportQuery, reportById, reportRange, REPORTS, writeReportQuery, type ReportQuery } from './utils/reportQuery.js';
 import '../Stock/stock.css';
 import '../Sales/sales.css';
@@ -44,12 +43,6 @@ export function ReportPage() {
     slug: rangeSlug(range, toIsoDate(now)),
     onExported: setExported,
   };
-  // Sales reports read completed sales with the filters that apply to them.
-  const facts = (method: boolean, product: boolean) => saleFacts(store.sales, {
-    range,
-    method: method ? query.method : 'all',
-    productId: product ? query.productId : 'all',
-  });
   const search = params.toString() ? `?${params.toString()}` : '';
 
   return (
@@ -77,11 +70,12 @@ export function ReportPage() {
       <ReportFilters kinds={report.filters} query={query} range={range} products={store.products} onChange={update} />
       {exported && <InlineNotice tone="success" message={exported} onDismiss={() => setExported(null)} />}
 
-      {report.id === 'sales' && <SalesReport {...body} facts={facts(true, true)} />}
-      {report.id === 'products' && <ProductsReport {...body} facts={facts(true, false)} />}
+      {/* Every figure comes from the report service, for the business date; the bodies only display it. */}
+      {report.id === 'sales' && <SalesReport {...body} />}
+      {report.id === 'products' && <ProductsReport {...body} />}
       {report.id === 'inventory' && <InventoryReport {...body} />}
       {report.id === 'expiry' && <ExpiryReport {...body} />}
-      {report.id === 'payments' && <PaymentsReport {...body} facts={facts(false, false)} />}
+      {report.id === 'payments' && <PaymentsReport {...body} />}
     </div>
   );
 }

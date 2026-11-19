@@ -12,6 +12,8 @@ interface InventoryCardProps {
   lowStock: number;
   expiringSoon: number;
   expired: number;
+  /** The longest expiry warning period, from the service. */
+  horizonDays?: number | undefined;
 }
 
 interface InventoryRow {
@@ -24,12 +26,12 @@ interface InventoryRow {
 }
 
 /** Four stock counts, each one click from the page that resolves it. */
-export function InventoryCard({ loading, totalProducts, inStock, lowStock, expiringSoon, expired }: InventoryCardProps) {
+export function InventoryCard({ loading, totalProducts, inStock, lowStock, expiringSoon, expired, horizonDays }: InventoryCardProps) {
   const shown = (value: number) => (loading ? '—' : value);
   const rows: InventoryRow[] = [
     { label: 'Total products', value: shown(totalProducts), icon: Package, to: '/products', hint: loading ? 'Registered' : `${inStock} in stock` },
     { label: 'Low stock', value: shown(lowStock), icon: PackageMinus, to: '/stock?status=low-stock', hint: 'At or below reorder level', ...(lowStock > 0 ? { tone: 'warning' as const } : {}) },
-    { label: 'Expiring soon', value: shown(expiringSoon), icon: CalendarClock, to: '/batches?status=expiring-soon', hint: `Within ${expiryWindows().third} days`, ...(expiringSoon > 0 ? { tone: 'warning' as const } : {}) },
+    { label: 'Expiring soon', value: shown(expiringSoon), icon: CalendarClock, to: '/batches?status=expiring-soon', hint: `Within ${horizonDays ?? expiryWindows().third} days`, ...(expiringSoon > 0 ? { tone: 'warning' as const } : {}) },
     { label: 'Expired', value: shown(expired), icon: CalendarX2, to: '/batches?status=expired', hint: 'Held from sale', ...(expired > 0 ? { tone: 'danger' as const } : {}) },
   ];
 

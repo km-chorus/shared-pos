@@ -143,6 +143,8 @@ h1, h2, h3, p { margin: 0; }
 .sidebar-status { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--radius-control); color: var(--muted); font-size: var(--fs-small); line-height: 16px; }
 .sidebar-status strong { display: block; color: var(--text); font-size: 13px; font-weight: 600; }
 .status-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--positive); box-shadow: 0 0 0 3px var(--pill-positive-bg); }
+.status-dot.is-negative { background: var(--negative); box-shadow: 0 0 0 3px var(--pill-negative-bg); }
+.status-dot.is-neutral { background: var(--faint); box-shadow: 0 0 0 3px var(--pill-neutral-bg); }
 
 .is-collapsed .sidebar-top { flex-direction: column; justify-content: center; height: auto; min-height: var(--topbar-height); gap: 6px; padding: 10px 0 4px; }
 .is-collapsed .sidebar-scroll { padding: 8px 10px; }

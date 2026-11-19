@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import { navigationSections } from '../../config/navigation.js';
 import { edition } from '../../edition/edition.js';
 import { BrandMark } from '../ui/BrandMark.js';
+import { useConnectionStatus } from './connectionStatus.js';
 
 interface AppSidebarProps {
   collapsed: boolean;
@@ -10,6 +11,7 @@ interface AppSidebarProps {
 }
 
 export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
+  const status = useConnectionStatus();
   return (
     <aside className="app-sidebar">
       <div className="sidebar-top">
@@ -55,12 +57,12 @@ export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
       </nav>
 
       <div className="sidebar-bottom">
-        <div className="sidebar-status" title={collapsed ? 'Working offline on this computer' : undefined}>
-          <span className="status-dot" aria-hidden="true" />
+        <div className="sidebar-status" role="status" aria-live="polite" aria-label={`${status.title} ${status.detail}`} title={collapsed ? `${status.title}: ${status.detail}` : undefined}>
+          <span className={`status-dot is-${status.tone}`} aria-hidden="true" />
           {!collapsed && (
             <span className="sidebar-status-copy">
-              <strong>Working offline</strong>
-              Data stays on this computer
+              <strong>{status.title}</strong>
+              {status.detail}
             </span>
           )}
         </div>

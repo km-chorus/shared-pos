@@ -37,7 +37,8 @@ interface Feedback {
 }
 let feedbackCounter = 0;
 
-const newCheckoutId = () => `sale-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+/** One id per checkout: the service records a sale once per id, however often it is sent. */
+const newCheckoutId = () => crypto.randomUUID();
 
 /**
  * Point of sale: cart → payment pending → completed.
@@ -116,9 +117,9 @@ export function PosPage() {
     say('info', `Removed ${name}.`);
   };
 
-  const complete = (payment: PaymentInput) => {
-    // Throws (and changes nothing) if anything fails; PaymentView shows the message.
-    const sale = store.completeSale(lines, payment, checkoutId);
+  const complete = async (payment: PaymentInput) => {
+    // Rejects (and changes nothing) if anything fails; PaymentView shows the message.
+    const sale = await store.completeSale(lines, payment, checkoutId);
     setCompleted(sale);
     setLines(() => []);
     setFeedback(null);

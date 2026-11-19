@@ -1,93 +1,104 @@
-import { Calculator, Coins, HandCoins, Info, Package, Percent, ReceiptText, TrendingUp } from 'lucide-react';
+import { BadgePercent, Calculator, Coins, HandCoins, Package, ReceiptText, TrendingUp, Wallet } from 'lucide-react';
 import { formatGhc, plural } from '../../../lib/format.js';
-import { dailySales, summarizeSalesReport, type SaleFact } from '../utils/reports.js';
-import { dailySalesColumns, transactionColumns } from '../utils/reportTables.js';
+import { change, loadAllPages, periodRows, reportParams, reportsApi } from '../../../api/reportsApi.js';
+import { dailySalesColumns } from '../utils/reportTables.js';
+import { transactionRowColumns } from '../utils/serverTables.js';
+import { ReportStatus, useReport } from '../utils/useReport.js';
 import type { ReportBodyProps } from './reportBody.js';
 import { Figures } from './Figures.js';
 import { ReportTable } from './ReportTable.js';
 import { SalesChart } from './SalesChart.js';
 import { edition } from '../../../edition/edition.js';
 
+const GROUP_WORD = { day: 'day', week: 'week (Monday to Sunday)', month: 'month' } as const;
+
+/** "+12.5% on the previous 30 days", or nothing when there is nothing to compare with. */
+function comparison(now: string, before: string, period: string): string {
+  const percent = change(Number(now), Number(before));
+  return percent === null ? `Nothing in the previous ${period}` : `${percent >= 0 ? '+' : ''}${percent.toFixed(1)}% on the previous ${period}`;
+}
+
 /**
- * Sales report. Revenue counts every completed sale in the period. Cost of goods sold and gross profit
- * come only from sales whose batch allocations were recorded, at each batch's cost; other sales are named,
- * never given an estimated cost.
+ * Sales report, worked out by the service from the completed sales as they were charged. Cost of goods sold
+ * uses the cost of the batch each unit came from; gross profit is net sales less that cost.
  */
-export function SalesReport({ facts, range, rangeText, now, slug, onExported }: ReportBodyProps & { facts: SaleFact[] }) {
-  const summary = summarizeSalesReport(facts);
-  const days = dailySales(facts, range, now);
-  const { costed, uncosted } = summary;
-  const noCost = costed.transactions === 0;
-  const partial = !noCost && uncosted.transactions > 0;
-  const costNote = noCost ? 'No batch costs recorded' : partial ? `From ${costed.transactions} of ${summary.transactions} sales` : 'Recorded batch costs';
+export function SalesReport({ query, rangeText, slug, onExported }: ReportBodyProps) {
+  const params = reportParams(query, { method: true, product: true });
+  const key = JSON.stringify(params);
+  const report = useReport(() => reportsApi.sales(params), key);
+  const transactions = useReport(() => loadAllPages((page) => reportsApi.transactions({ ...params, page, pageSize: 100 })), key);
+  // The previous period, for comparison (only without a method or product filter, which it doesn't apply).
+  const filtered = query.method !== 'all' || query.productId !== 'all';
+  const financial = useReport(() => (filtered ? Promise.resolve({ ok: true as const, data: null }) : reportsApi.financial(reportParams(query))), `${key}|financial`);
+
+  if (!report.data) return <ReportStatus loading={report.loading} error={report.error} retry={report.retry} what="sales report" />;
+  const { summary, groupBy } = report.data;
+  const periods = periodRows(report.data.periods);
+  const before = financial.data;
+  const periodWord = rangeText.toLowerCase().startsWith('last') ? rangeText.toLowerCase().replace(/^last /, '') : 'period';
 
   return (
     <>
+      <ReportStatus loading={false} error={report.error} retry={report.retry} what="latest figures" />
       <Figures
         label="Sales figures"
         figures={[
-          { key: 'revenue', icon: TrendingUp, tone: 'accent' as const, label: 'Total sales revenue', value: formatGhc(summary.revenue), note: rangeText },
+          { key: 'revenue', icon: TrendingUp, tone: 'accent' as const, label: 'Net sales', value: formatGhc(Number(summary.netSales)), note: before ? comparison(before.current.netSales, before.previous.netSales, periodWord) : rangeText },
           { key: 'transactions', icon: ReceiptText, label: 'Transactions', value: String(summary.transactions), note: 'Completed sales' },
-          { key: 'average', icon: Calculator, label: 'Average transaction', value: formatGhc(summary.average), note: 'Revenue ÷ transactions' },
+          { key: 'average', icon: Calculator, label: 'Average sale', value: summary.averageSale === null ? '—' : formatGhc(Number(summary.averageSale)), note: 'Net sales ÷ transactions' },
           { key: 'units', icon: Package, label: 'Units sold', value: summary.units.toLocaleString('en-GH'), note: 'Across all items' },
         ]}
       />
       <Figures
-        label="Cost and profit"
+        label="Cost, profit and payments"
         className="report-profit"
         figures={[
-          { key: 'cogs', icon: Coins, label: 'Cost of goods sold', value: noCost ? 'Not available' : formatGhc(costed.cogs), note: costNote, ...(noCost ? { tone: 'muted' as const } : {}) },
-          { key: 'profit', icon: HandCoins, label: 'Gross profit', value: noCost ? 'Not available' : formatGhc(costed.grossProfit), note: noCost ? 'Needs recorded batch costs' : partial ? `On ${formatGhc(costed.revenue)} of revenue` : 'Revenue − cost of goods sold', ...(noCost ? { tone: 'muted' as const } : {}) },
-          { key: 'margin', icon: Percent, label: 'Gross profit margin', value: costed.margin === null ? 'Not available' : `${costed.margin.toFixed(1)}%`, note: costed.margin === null ? 'Needs recorded batch costs' : 'Gross profit ÷ revenue', ...(costed.margin === null ? { tone: 'muted' as const } : {}) },
+          { key: 'gross', icon: Wallet, label: 'Gross sales', value: formatGhc(Number(summary.grossSales)), note: `Discounts ${formatGhc(Number(summary.discounts))}` },
+          { key: 'cogs', icon: Coins, label: 'Cost of goods sold', value: formatGhc(Number(summary.cogs)), note: 'At the cost of each batch sold' },
+          { key: 'profit', icon: HandCoins, label: 'Gross profit', value: formatGhc(Number(summary.grossProfit)), note: summary.margin === null ? 'Net sales − cost of goods sold' : `${summary.margin.toFixed(1)}% margin` },
+          { key: 'collected', icon: BadgePercent, label: 'Amount collected', value: formatGhc(Number(summary.collected)), note: `Outstanding ${formatGhc(Number(summary.outstanding))}` },
         ]}
       />
-      {uncosted.transactions > 0 && (
-        <p className="report-callout" role="note">
-          <Info size={16} aria-hidden="true" />
-          <span>
-            <strong>{plural(uncosted.transactions, 'sale', 'sales')} ({formatGhc(uncosted.revenue)}) {uncosted.transactions === 1 ? 'has' : 'have'} no recorded batch costs.</strong>{' '}
-            They did not record which batches were sold (the demonstration sales predate stock tracking), so their true cost is unknown.
-            They are included in revenue, and left out of cost of goods sold, gross profit and margin{noCost ? '' : ', which cover only the sales that recorded their batches'}.
-            Sales made at the point of sale always record their batches.
-          </span>
-        </p>
-      )}
 
       <section className="card report-chart-card" aria-labelledby="sales-chart-title">
         <div className="report-table-head">
           <div>
             <h2 className="card-title" id="sales-chart-title">Sales over time</h2>
-            <p className="report-table-note">Revenue per day, {rangeText.toLowerCase()}. Hover a day for details.</p>
+            <p className="report-table-note">Net sales per {GROUP_WORD[groupBy]}, {rangeText.toLowerCase()}. Hover a bar for details.</p>
           </div>
         </div>
-        {facts.length === 0 ? <p className="report-empty">No completed sales in this period.</p> : <SalesChart days={days} />}
+        {summary.transactions === 0 ? <p className="report-empty">No completed sales in this period.</p> : <SalesChart days={periods} />}
       </section>
 
       <ReportTable
-        id="daily-sales"
-        title="Daily sales summary"
-        description="One row per day, quiet days included. Cost and profit show only for days where every sale recorded its batches."
+        id="period-sales"
+        title={`Sales by ${groupBy}`}
+        description={`One row per ${GROUP_WORD[groupBy]}, quiet ones included, newest first.`}
         columns={dailySalesColumns}
-        rows={[...days].reverse()}
+        rows={[...periods].reverse()}
         rowKey={(row) => row.day}
-        fileName={`${edition.filePrefix}-daily-sales-${slug}`}
-        emptyText="No days in this period."
+        fileName={`${edition.filePrefix}-sales-by-${groupBy}-${slug}`}
+        emptyText="No periods in this range."
         pageSize={15}
         onExported={onExported}
       />
-      <ReportTable
-        id="sale-transactions"
-        title="Sales transactions"
-        description="Every completed sale in the period, newest first."
-        columns={transactionColumns}
-        rows={[...facts].sort((left, right) => right.sale.soldAt.localeCompare(left.sale.soldAt))}
-        rowKey={(fact) => fact.sale.id}
-        fileName={`${edition.filePrefix}-sales-transactions-${slug}`}
-        emptyText="No completed sales match these filters."
-        pageSize={10}
-        widths={{ receipt: '112px', soldAt: '142px', units: '64px', method: '116px', revenue: '104px', cogs: '128px', profit: '108px' }}
-        onExported={onExported}
-      />
+      {transactions.data ? (
+        <ReportTable
+          id="sale-transactions"
+          title="Sales transactions"
+          description={transactions.data.truncated
+            ? `The newest ${transactions.data.items.length.toLocaleString('en-GH')} of ${plural(transactions.data.first.meta.total, 'sale', 'sales')}. Choose a shorter range to see every one.`
+            : 'Every completed sale in the period, newest first.'}
+          columns={transactionRowColumns}
+          rows={transactions.data.items}
+          rowKey={(row) => row.id}
+          fileName={`${edition.filePrefix}-sales-transactions-${slug}`}
+          emptyText="No completed sales match these filters."
+          pageSize={10}
+          widths={{ receipt: '112px', soldAt: '142px', units: '64px', method: '116px' }}
+          onExported={onExported}
+        />
+      ) : <ReportStatus loading={transactions.loading} error={transactions.error} retry={transactions.retry} what="sales transactions" />}
     </>
   );
 }

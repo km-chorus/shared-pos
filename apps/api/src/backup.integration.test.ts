@@ -408,7 +408,8 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
       expect(applied.map((row) => row.name)).toEqual(shipped.map((migration) => migration.name));
       await runSql(tools, target, null, 'DROP DATABASE IF EXISTS `pos_old_test_db`;', join(main.backups.paths.folder('tmp'), 'c7.cnf'));
       headers = await signIn(main.app);
-    });
+      // A full backup, restore and every migration since the first: slower than the default limit.
+    }, 60_000);
   });
 
   it('survives an app update: a new installation of the app finds the existing backups (Scenario F)', async () => {

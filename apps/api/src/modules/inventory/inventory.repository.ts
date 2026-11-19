@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@pos/database';
 import type { AdjustmentCategory, BatchDto, InventoryOverview, MovementDto, PageMeta, StockLevelDto } from '@pos/shared-types';
+import { businessDate } from '../batches/expiry.js';
 import type { MovementQuery, OverviewQuery } from './inventory.schemas.js';
 
 /**
@@ -12,9 +13,9 @@ type Db = PrismaClient | Prisma.TransactionClient;
 
 const isoDay = (date: Date | null) => (date ? date.toISOString().slice(0, 10) : null);
 
-/** Today in the business time zone (Ghana: UTC+0, no daylight saving). Stock that expired before today can't be sold. */
-export function businessToday(now = new Date()): string {
-  return now.toISOString().slice(0, 10);
+/** Today in the business time zone (Africa/Accra by default). Stock that expired before today can't be sold. */
+export function businessToday(now = new Date(), timeZone?: string): string {
+  return businessDate(now, timeZone);
 }
 
 export const movementInclude = {
@@ -54,13 +55,18 @@ export function toBatchDto(row: BatchRow, receiptReference: string | null): Batc
     id: row.id,
     productId: row.productId,
     batchNumber: row.batchNumber,
+    initialQuantity: row.initialQuantity,
     quantityReceived: row.quantityReceived,
     quantityRemaining: row.quantityRemaining,
     manufactureDate: isoDay(row.manufactureDate),
     expiryDate: isoDay(row.expiryDate),
     unitCost: row.unitCost.toFixed(2),
+    sellingPrice: row.sellingPrice === null ? null : row.sellingPrice.toFixed(2),
+    supplierName: row.supplierName,
+    status: row.status.toLowerCase() as BatchDto['status'],
     receivedAt: row.receivedAt.toISOString(),
     receiptReference,
+    version: row.version,
   };
 }
 
@@ -120,9 +126,9 @@ function stockSelect(today: string): Prisma.Sql {
   return Prisma.sql`
     SELECT p.id AS productId, p.name, p.sku, p.unit, p.status, p.reorderLevel,
       COALESCE(SUM(b.quantityRemaining), 0) AS onHand,
-      COALESCE(SUM(CASE WHEN b.expiryDate IS NULL OR b.expiryDate >= ${today} THEN b.quantityRemaining ELSE 0 END), 0) AS available,
+      COALESCE(SUM(CASE WHEN b.status = 'ACTIVE' AND (b.expiryDate IS NULL OR b.expiryDate >= ${today}) THEN b.quantityRemaining ELSE 0 END), 0) AS available,
       COALESCE(SUM(CASE WHEN b.expiryDate < ${today} THEN b.quantityRemaining ELSE 0 END), 0) AS expired,
-      COALESCE(SUM(CASE WHEN b.expiryDate IS NULL OR b.expiryDate >= ${today} THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS value
+      COALESCE(SUM(CASE WHEN b.status = 'ACTIVE' AND (b.expiryDate IS NULL OR b.expiryDate >= ${today}) THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS value
     FROM products p
     LEFT JOIN product_batches b ON b.productId = p.id AND b.quantityRemaining > 0`;
 }

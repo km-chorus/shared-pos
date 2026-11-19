@@ -62,7 +62,8 @@ export class InventoryService {
     return date === repository.businessToday(now) ? now : new Date(`${date}T12:00:00.000Z`);
   }
 
-  private async transaction<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+  /** Runs `work` in a READ COMMITTED transaction, retrying lock conflicts. Shared with the batch service. */
+  async transaction<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
     const db = await this.options.database();
     for (let attempt = 1; ; attempt += 1) {
       try {
@@ -74,8 +75,8 @@ export class InventoryService {
     }
   }
 
-  /** Locks the products' rows until the transaction ends and returns them. */
-  private async lockProducts(tx: Tx, ids: string[]) {
+  /** Locks the products' rows until the transaction ends and returns them. Every stock change takes this lock first. */
+  async lockProducts(tx: Tx, ids: string[]) {
     const sorted = [...new Set(ids)].sort();
     return tx.$queryRaw<Array<{ id: string; name: string; status: 'ACTIVE' | 'INACTIVE'; trackBatches: number | boolean; trackExpiry: number | boolean; costPrice: Prisma.Decimal }>>`
       SELECT id, name, status, trackBatches, trackExpiry, costPrice FROM products WHERE id IN (${Prisma.join(sorted)}) ORDER BY id FOR UPDATE`;
@@ -93,7 +94,7 @@ export class InventoryService {
    * product's untracked record) or creates a new one, and writes a STOCK_RECEIVED movement that keeps the
    * delivery's own unit cost. The product's cost and selling price are never changed.
    */
-  async receive(input: ReceiveInput, actor: Actor): Promise<ReceiveResult> {
+  async receive(input: ReceiveInput, actor: Actor, options: { requireNewBatch?: boolean } = {}): Promise<ReceiveResult> {
     const today = repository.businessToday(this.now());
     const result = await this.transaction(async (tx) => {
       const products = new Map((await this.lockProducts(tx, input.lines.map((line) => line.productId))).map((product) => [product.id, product]));
@@ -121,10 +122,14 @@ export class InventoryService {
         if (seen.has(key)) fail(at(line.batchNumber ? 'batchNumber' : 'productId'), line.batchNumber ? 'This batch is already on this receipt.' : 'This product is already on this receipt.');
         seen.add(key);
         if (line.batchNumber) {
-          const existing = await tx.productBatch.findUnique({ where: { productId_batchNumber: { productId: line.productId, batchNumber: line.batchNumber } }, select: { expiryDate: true } });
+          const existing = await tx.productBatch.findUnique({ where: { productId_batchNumber: { productId: line.productId, batchNumber: line.batchNumber } }, select: { expiryDate: true, status: true } });
           const existingExpiry = existing?.expiryDate ? existing.expiryDate.toISOString().slice(0, 10) : null;
-          if (existing && existingExpiry !== line.expiryDate) {
+          if (existing && options.requireNewBatch) {
+            fail(at('batchNumber'), `Batch ${line.batchNumber} already exists for ${product.name}. Receive more of it from Stock management, or use a different batch number.`);
+          } else if (existing && existingExpiry !== line.expiryDate) {
             fail(at('batchNumber'), `Batch ${line.batchNumber} is already recorded with expiry ${existingExpiry ?? 'not set'}.`);
+          } else if (existing && existing.status !== 'ACTIVE') {
+            fail(at('batchNumber'), `Batch ${line.batchNumber} is ${existing.status === 'RECALLED' ? 'recalled' : 'quarantined'}. More of it can't be received.`);
           }
         }
       }
@@ -154,6 +159,8 @@ export class InventoryService {
               quantityRemaining: { increment: line.quantity },
               unitCost: fromPesewas(averaged),
               manufactureDate: existing.manufactureDate ?? (line.manufactureDate ? new Date(line.manufactureDate) : null),
+              ...(line.sellingPrice ? { sellingPrice: line.sellingPrice } : {}),
+              supplierName: existing.supplierName ?? input.supplierName,
               version: { increment: 1 },
             },
           });
@@ -163,8 +170,11 @@ export class InventoryService {
             data: {
               productId: line.productId,
               batchNumber: line.batchNumber,
+              initialQuantity: line.quantity,
               quantityReceived: line.quantity,
               quantityRemaining: line.quantity,
+              sellingPrice: line.sellingPrice,
+              supplierName: input.supplierName,
               manufactureDate: line.manufactureDate ? new Date(line.manufactureDate) : null,
               expiryDate: line.expiryDate ? new Date(line.expiryDate) : null,
               unitCost: line.unitCost,

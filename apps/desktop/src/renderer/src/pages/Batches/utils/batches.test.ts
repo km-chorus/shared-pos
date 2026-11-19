@@ -236,3 +236,22 @@ describe('search, filter and sort', () => {
     expect(byQuantity).toEqual([...byQuantity].sort((left, right) => right - left));
   });
 });
+
+describe('held batches (Task 17)', () => {
+  it('quarantined and recalled batches are on hand but never sellable or in the FEFO order', async () => {
+    const { fefoOrder, isAvailableForSale, unavailableReason } = await import('../../../inventory/batches.js');
+    const { summarizeStock } = await import('../../../inventory/stock.js');
+    const now = new Date('2026-11-18T12:00:00');
+    const base = { productId: 'p1', manufactureDate: null, unitCost: 2, receivedAt: '2026-11-01T09:00:00.000Z', receiptId: 'GRN-0001' };
+    const batches = [
+      { ...base, id: 'a', batchNumber: 'A', quantity: 5, expiryDate: '2026-12-01', status: 'quarantined' as const },
+      { ...base, id: 'b', batchNumber: 'B', quantity: 4, expiryDate: '2027-01-01', status: 'recalled' as const },
+      { ...base, id: 'c', batchNumber: 'C', quantity: 3, expiryDate: '2027-02-01', status: 'active' as const },
+    ];
+    expect(unavailableReason(batches[0]!, now)).toBe('quarantined');
+    expect(isAvailableForSale(batches[1]!, now)).toBe(false);
+    expect(fefoOrder('p1', batches, now).map((batch) => batch.id)).toEqual(['c']);
+    const product = { id: 'p1', reorderLevel: 1 } as Parameters<typeof summarizeStock>[0];
+    expect(summarizeStock(product, batches, now)).toMatchObject({ onHand: 12, available: 3, expiredQuantity: 0 });
+  });
+});

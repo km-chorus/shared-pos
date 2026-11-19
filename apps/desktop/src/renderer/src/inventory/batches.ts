@@ -36,9 +36,10 @@ export function daysToExpiry(batch: Pick<ProductBatch, 'expiryDate'>, now: Date)
 }
 
 /** Why a batch cannot be sold, or null when it can. An empty batch is history, not stock. */
-export type UnavailableReason = 'empty' | 'expired';
+export type UnavailableReason = 'empty' | 'expired' | 'quarantined' | 'recalled';
 
 export function unavailableReason(batch: ProductBatch, now: Date): UnavailableReason | null {
+  if (batch.status === 'recalled' || batch.status === 'quarantined') return batch.status;
   if (batch.quantity <= 0) return 'empty';
   if (expiryStatus(batch, now) === 'expired') return 'expired';
   return null;
@@ -157,6 +158,12 @@ export interface BatchRow {
   status: ExpiryStatus;
   daysToExpiry: number | null;
   available: boolean;
+  /** From the service, when the product isn't in the loaded catalogue. */
+  productName?: string;
+  productSku?: string;
+  unit?: string;
+  /** Why it can't be sold, from the service. */
+  unavailable?: UnavailableReason | 'product-inactive' | null;
 }
 
 export function buildBatchRows(batches: ProductBatch[], products: Product[], now: Date): BatchRow[] {

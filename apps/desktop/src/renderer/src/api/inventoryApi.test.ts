@@ -37,8 +37,8 @@ describe('inventory mapping', () => {
   });
 
   it('uses the remaining quantity of a stock record as its stock', () => {
-    expect(batchFromDto({ id: 'b1', productId: 'p1', batchNumber: null, quantityReceived: 10, quantityRemaining: 7, manufactureDate: null, expiryDate: null, unitCost: '2.50', receivedAt: '2026-11-18T09:00:00.000Z', receiptReference: 'GRN-0001' }))
-      .toMatchObject({ quantity: 7, unitCost: 2.5, receiptId: 'GRN-0001' });
+    expect(batchFromDto({ id: 'b1', productId: 'p1', batchNumber: null, quantityReceived: 10, quantityRemaining: 7, manufactureDate: null, expiryDate: null, unitCost: '2.50', receivedAt: '2026-11-18T09:00:00.000Z', receiptReference: 'GRN-0001', initialQuantity: 10, sellingPrice: '3.10', supplierName: 'Kama', status: 'quarantined', version: 2 }))
+      .toMatchObject({ quantity: 7, unitCost: 2.5, receiptId: 'GRN-0001', status: 'quarantined', sellingPrice: 3.1, supplierName: 'Kama', initialQuantity: 10, version: 2 });
   });
 
   it('turns field errors into one readable message', () => {

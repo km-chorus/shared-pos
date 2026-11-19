@@ -22,7 +22,7 @@ export function AuthLayout({ title, lead, wide = false, children }: { title: str
           </header>
           {children}
         </section>
-        <p className="auth-footnote">Works offline. Your records stay on this computer.</p>
+        <p className="auth-footnote">Works without internet. Your records stay on this computer.</p>
       </main>
     </div>
   );

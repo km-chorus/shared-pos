@@ -100,17 +100,27 @@ export interface PricedCart {
 /** Re-runs every rule against current stock, so a cart that was valid can become blocked if stock changes. */
 export function priceCart(lines: CartLine[], products: Product[], batches: ProductBatch[], now: Date): PricedCart {
   const productById = new Map(products.map((product) => [product.id, product]));
+  const batchById = new Map(batches.map((batch) => [batch.id, batch]));
   const priced = lines.map((line): PricedLine => {
     const product = productById.get(line.productId);
     const issue = checkSaleQuantity(product, line.quantity, batches, now);
-    const unitPrice = product?.sellingPrice ?? 0;
     const allocations = product && !issue ? planFefoDeduction(product.id, line.quantity, batches, now).allocations : [];
+    // Same rule as the service: each batch sells at its own price when it has one, otherwise the product's.
+    const productPrice = toPesewas(product?.sellingPrice ?? 0);
+    const linePesewas = allocations.length > 0
+      ? allocations.reduce((sum, allocation) => {
+        const batchPrice = batchById.get(allocation.batchId)?.sellingPrice;
+        return sum + (batchPrice != null ? toPesewas(batchPrice) : productPrice) * allocation.quantity;
+      }, 0)
+      : productPrice * line.quantity;
+    // Shown per unit; a line drawing on batches with different prices shows the average (the receipt itemises them).
+    const unitPrice = line.quantity > 0 ? fromPesewas(Math.round(linePesewas / line.quantity)) : fromPesewas(productPrice);
     return {
       productId: line.productId,
       product,
       quantity: line.quantity,
       unitPrice,
-      lineTotal: fromPesewas(toPesewas(unitPrice) * line.quantity),
+      lineTotal: fromPesewas(linePesewas),
       allocations,
       available: sellableQuantity(line.productId, batches, now),
       issue,

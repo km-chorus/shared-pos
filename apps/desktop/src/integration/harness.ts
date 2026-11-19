@@ -6,6 +6,9 @@ import { LocalApiClient } from '../main/api-client.js';
 import { registerAuthIpc } from '../main/auth-ipc.js';
 import { registerInventoryIpc } from '../main/inventory-ipc.js';
 import { registerProductIpc } from '../main/product-ipc.js';
+import { registerBatchIpc } from '../main/batch-ipc.js';
+import { registerSalesIpc } from '../main/sales-ipc.js';
+import { registerReportsIpc } from '../main/reports-ipc.js';
 
 /**
  * The desktop path except Electron itself: renderer code → a window.pos shaped exactly like the preload's →
@@ -40,6 +43,9 @@ export async function desktop(url: string, setting: 'drug_store' | 'agro_chemica
   registerAuthIpc(ipc, api, () => true);
   registerProductIpc(ipc, api, () => true);
   registerInventoryIpc(ipc, api, () => true);
+  registerBatchIpc(ipc, api, () => true);
+  registerSalesIpc(ipc, api, () => true);
+  registerReportsIpc(ipc, api, () => true);
   const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!({} as IpcMainInvokeEvent, ...args) as Promise<never>;
   // Same shape as the preload's window.pos.
   (globalThis as { window?: unknown }).window = {
@@ -60,6 +66,27 @@ export async function desktop(url: string, setting: 'drug_store' | 'agro_chemica
         batches: (params: unknown) => invoke('inventory:batches', params),
         receive: (body: unknown) => invoke('inventory:receive', body),
         adjust: (body: unknown) => invoke('inventory:adjust', body),
+      },
+      reports: Object.fromEntries(["sales","transactions","products","payments","financial","inventory","movements","expiry","performance"].map((name) => [name, (params: unknown) => invoke(`reports:${name}`, params)])),
+      dashboard: { summary: () => invoke('dashboard:summary', {}), overview: (params: unknown) => invoke('dashboard:overview', params), topProducts: (params: unknown) => invoke('dashboard:top-products', params) },
+      sales: {
+        complete: (body: unknown) => invoke('sales:complete', body),
+        list: (params: unknown) => invoke('sales:list', params),
+        get: (id: string) => invoke('sales:get', id),
+      },
+      batches: {
+        list: (params: unknown) => invoke('batches:list', params),
+        summary: () => invoke('batches:summary'),
+        expiry: () => invoke('batches:expiry'),
+        get: (id: string) => invoke('batches:get', id),
+        movements: (id: string, params: unknown) => invoke('batches:movements', id, params),
+        forProduct: (id: string) => invoke('batches:product', id),
+        create: (body: unknown) => invoke('batches:create', body),
+        update: (id: string, body: unknown) => invoke('batches:update', id, body),
+        adjust: (id: string, body: unknown) => invoke('batches:adjust', id, body),
+        allocate: (productId: string, quantity: number) => invoke('batches:allocate', { productId, quantity }),
+        settings: () => invoke('batches:settings'),
+        saveSettings: (warningDays: number[]) => invoke('batches:save-settings', { warningDays }),
       },
     },
   };

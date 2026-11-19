@@ -12,10 +12,18 @@ import { createProductRouter } from './modules/products/product.routes.js';
 import { ProductService } from './modules/products/product.service.js';
 import { createInventoryRouter } from './modules/inventory/inventory.routes.js';
 import { InventoryService } from './modules/inventory/inventory.service.js';
+import { createBatchRouter } from './modules/batches/batches.routes.js';
+import { BatchService } from './modules/batches/batches.service.js';
+import { createSalesRouter } from './modules/sales/sales.routes.js';
+import { SalesService } from './modules/sales/sales.service.js';
+import { createDashboardRouter, createReportsRouter } from './modules/reports/reports.routes.js';
+import { ReportsService } from './modules/reports/reports.service.js';
 import { createBackupRouter, maintenanceGuard } from './modules/backup/backup.routes.js';
 import { BackupService } from './modules/backup/backup.service.js';
 import { CloudBackupService } from './modules/backup/cloud/cloud.service.js';
 import { createHealthRouter } from './routes/health.js';
+import { createSettingsRouter } from './modules/settings/settings.routes.js';
+import { SettingsService } from './modules/settings/settings.service.js';
 
 export const API_PREFIX = '/api/v1';
 /** The only route that answers without the client secret. It reveals nothing but health. */
@@ -59,7 +67,10 @@ export function createApp({ config, logger, database, passwordAttempts = { windo
   }));
   app.use(noStore);
   app.use(localClientGuard({ port: config.API_PORT, clientSecret: config.clientSecret, openPaths: OPEN_PATHS }));
-  app.use(express.json({ limit: '64kb', strict: true }));
+  // Bodies are small everywhere except the shop settings, which can carry the receipt logo (up to 300 KB).
+  const smallJson = express.json({ limit: '64kb', strict: true });
+  const settingsJson = express.json({ limit: '512kb', strict: true });
+  app.use((request, response, next) => (request.path === `${API_PREFIX}/settings` ? settingsJson : smallJson)(request, response, next));
 
   const auth = new AuthService({
     database: () => database.client(),
@@ -72,6 +83,10 @@ export function createApp({ config, logger, database, passwordAttempts = { windo
   const products = new ProductService({ database: () => database.client(), logger, edition: config.edition });
 
   const inventory = new InventoryService({ database: () => database.client(), logger, ...(now ? { now } : {}) });
+  const batches = new BatchService({ database: () => database.client(), inventory, logger, ...(now ? { now } : {}) });
+  const sales = new SalesService({ database: () => database.client(), inventory, batches, edition: config.edition, logger, ...(now ? { now } : {}) });
+  const settings = new SettingsService({ database: () => database.client(), logger });
+  const reports = new ReportsService({ database: () => database.client(), batches, ...(now ? { now } : {}) });
 
   const backups = givenBackups ?? new BackupService({ config, database, logger, ...(now ? { now } : {}) });
 
@@ -87,10 +102,15 @@ export function createApp({ config, logger, database, passwordAttempts = { windo
   api.use('/auth', createAuthRouter(auth, passwordAttempts));
   api.use('/products', createProductRouter(products, auth, config.edition));
   api.use('/inventory', createInventoryRouter(inventory, auth));
+  api.use('/batches', createBatchRouter(batches, auth));
+  api.use('/sales', createSalesRouter(sales, auth));
+  api.use('/settings', createSettingsRouter(settings, auth));
+  api.use('/reports', createReportsRouter(reports, auth));
+  api.use('/dashboard', createDashboardRouter(reports, auth));
   api.use('/backups', createBackupRouter(backups, auth, cloud));
   app.use(API_PREFIX, api);
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));
-  return Object.assign(app, { services: { auth, products, inventory, backups, cloud } });
+  return Object.assign(app, { services: { auth, products, inventory, batches, sales, reports, settings, backups, cloud } });
 }

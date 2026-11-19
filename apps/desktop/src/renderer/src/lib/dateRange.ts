@@ -8,6 +8,8 @@ export const DATE_PRESETS = {
   last7: 'Last 7 days',
   thisMonth: 'This month',
   last30: 'Last 30 days',
+  lastMonth: 'Last month',
+  thisYear: 'This year',
   all: 'All time',
   custom: 'Custom range',
 } as const;
@@ -28,6 +30,8 @@ export function resolveDateRange(preset: DatePreset, custom: DateRange, now: Dat
     case 'last7': return { from: day(-6), to: today };
     case 'thisMonth': return { from: toIsoDate(new Date(now.getFullYear(), now.getMonth(), 1)), to: today };
     case 'last30': return { from: day(-29), to: today };
+    case 'lastMonth': return { from: toIsoDate(new Date(now.getFullYear(), now.getMonth() - 1, 1)), to: toIsoDate(new Date(now.getFullYear(), now.getMonth(), 0)) };
+    case 'thisYear': return { from: toIsoDate(new Date(now.getFullYear(), 0, 1)), to: today };
     case 'all': return { from: '', to: '' };
     case 'custom': return custom;
   }

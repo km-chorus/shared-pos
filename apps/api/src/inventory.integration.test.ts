@@ -156,8 +156,8 @@ describe.skipIf(!usable)('Inventory API (Drug Store database)', () => {
       });
       const owner = await prisma.user.findFirstOrThrow();
       await expect(failing.receive({ receivedDate: TODAY, supplierName: null, invoiceReference: null, notes: null, lines: [
-        { productId: bandage, quantity: 5, unitCost: '2.00', batchNumber: null, manufactureDate: null, expiryDate: null },
-        { productId: paracetamol, quantity: 9, unitCost: '1.00', batchNumber: 'B9', manufactureDate: null, expiryDate: '2028-01-01' },
+        { productId: bandage, quantity: 5, unitCost: '2.00', batchNumber: null, manufactureDate: null, expiryDate: null, sellingPrice: null },
+        { productId: paracetamol, quantity: 9, unitCost: '1.00', batchNumber: 'B9', manufactureDate: null, expiryDate: '2028-01-01', sellingPrice: null },
       ] }, { actorId: owner.id })).rejects.toThrow('simulated failure');
       expect((await stockOf(bandage)).stock.onHand).toBe(20);
       expect(await prisma.productBatch.count({ where: { productId: paracetamol } })).toBe(0);

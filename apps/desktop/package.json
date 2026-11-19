@@ -2,6 +2,10 @@
   "name": "@pos/desktop",
   "version": "0.1.0",
   "private": true,
+  "description": "Offline point of sale and stock control for drug stores and agro-chemical shops",
+  "author": {
+    "name": "Local Business POS"
+  },
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -9,14 +13,28 @@
     "preview": "electron-vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "package:dir": "electron-builder --dir"
+    "package:drug": "node scripts/package.mjs drug_store",
+    "package:agro": "node scripts/package.mjs agro_chemicals",
+    "package:drug:dir": "node scripts/package.mjs drug_store --dir",
+    "package:agro:dir": "node scripts/package.mjs agro_chemicals --dir"
   },
   "dependencies": {
+    "dotenv": "^16.6.1",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
     "@pos/database": "0.1.0",
     "@pos/shared-types": "0.1.0",
     "@pos/shared-validation": "0.1.0",
     "@prisma/client": "^6.19.0",
-    "dotenv": "^16.6.1",
+    "@tailwindcss/vite": "^4.1.14",
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@vitejs/plugin-react": "^5.0.4",
+    "electron": "38.8.6",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^4.0.1",
     "express": "^5.1.0",
     "lucide-react": "^0.468.0",
     "pino": "^9.9.4",
@@ -24,43 +42,8 @@
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "react-router-dom": "^7.9.4",
-    "zod": "^3.25.76"
-  },
-  "devDependencies": {
-    "@tailwindcss/vite": "^4.1.14",
-    "@types/node": "^24.10.0",
-    "@types/react": "^19.2.2",
-    "@types/react-dom": "^19.2.2",
-    "@vitejs/plugin-react": "^5.0.4",
-    "electron": "^38.2.2",
-    "electron-builder": "^26.0.12",
-    "electron-vite": "^4.0.1",
     "tailwindcss": "^4.1.14",
     "typescript": "^5.9.3",
     "vite": "^7.1.11"
-  },
-  "build": {
-    "appId": "gh.localbusiness.pos",
-    "productName": "MedStock Drug Store",
-    "asarUnpack": [
-      "node_modules/.prisma/**",
-      "node_modules/@prisma/**"
-    ],
-    "files": [
-      "out/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "../api/dist",
-        "to": "api",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
-    "directories": {
-      "output": "release"
-    }
   }
 }

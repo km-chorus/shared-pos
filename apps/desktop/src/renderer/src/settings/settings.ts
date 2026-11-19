@@ -58,7 +58,7 @@ export interface InventorySettings {
   defaultReorderLevel: number;
   /** Low-stock items in the Dashboard's attention list. Stock statuses are shown regardless. */
   lowStockAlerts: boolean;
-  expiryWarningDays: { first: number; second: number; third: number };
+  expiryWarningDays: { critical: number; first: number; second: number; third: number };
   /** Batch and expiry tracking switched on for new products. */
   defaultTrackBatches: boolean;
   /** Unit of measure suggested for new products. */
@@ -104,7 +104,8 @@ export const DEFAULT_SETTINGS: Settings = {
     showAmountReceived: true,
     showChange: true,
   },
-  sales: { defaultPaymentMethod: 'Cash', confirmBeforeComplete: true, printPreference: 'preview' },
+  // The print dialog opens by itself after every sale; the owner can switch it off in Settings › Sales.
+  sales: { defaultPaymentMethod: 'Cash', confirmBeforeComplete: true, printPreference: 'auto' },
   inventory: { defaultReorderLevel: 10, lowStockAlerts: true, expiryWarningDays: { ...DEFAULT_EXPIRY_WINDOWS }, defaultTrackBatches: true, defaultUnit: edition.defaultUnit },
   backup: { frequency: 'daily' },
 };
@@ -153,8 +154,10 @@ const wholeIn = (value: number, min: number, max: number) => Number.isInteger(va
 export function validateInventory(values: InventorySettings): FieldErrors {
   const errors: FieldErrors = {};
   if (!wholeIn(values.defaultReorderLevel, 0, 100_000)) errors.defaultReorderLevel = 'Enter a whole number from 0.';
-  const { first, second, third } = values.expiryWarningDays;
+  const { critical, first, second, third } = values.expiryWarningDays;
+  if (!wholeIn(critical, 1, 365)) errors.critical = 'Enter a whole number of days from 1 to 365.';
   if (!wholeIn(first, 1, 365)) errors.first = 'Enter a whole number of days from 1 to 365.';
+  else if (!errors.critical && first <= critical) errors.first = 'Must be longer than the final warning.';
   if (!wholeIn(second, 1, 365)) errors.second = 'Enter a whole number of days from 1 to 365.';
   else if (!errors.first && second <= first) errors.second = 'Must be longer than the first warning.';
   if (!wholeIn(third, 1, 730)) errors.third = 'Enter a whole number of days from 1 to 730.';
@@ -196,6 +199,13 @@ function mergeSection<T extends object>(defaults: T, saved: unknown): T {
  * Rebuilds settings from what was saved on this computer. A section that fails validation is replaced by
  * its defaults rather than half-applied, so a damaged or out-of-date record can never break the app.
  */
+/**
+ * Revision of the saved settings record. Revision 2 made automatic receipt printing the default; records
+ * saved before it held the old default ("preview") without the owner ever choosing it, so they move to
+ * "auto" once. A choice saved from revision 2 on is kept.
+ */
+export const SETTINGS_REVISION = 2;
+
 export function restoreSettings(saved: unknown): Settings {
   const source = isObject(saved) ? saved : {};
   const restored = {} as Settings;
@@ -207,6 +217,8 @@ export function restoreSettings(saved: unknown): Settings {
     (restored as Record<SettingsSection, unknown>)[section] = valid ? merged : { ...DEFAULT_SETTINGS[section] };
   }
   if (!PAYMENT_METHODS.includes(restored.sales.defaultPaymentMethod)) restored.sales = { ...DEFAULT_SETTINGS.sales };
+  const revision = typeof source.revision === 'number' ? source.revision : 1;
+  if (revision < 2) restored.sales = { ...restored.sales, printPreference: 'auto' };
   return restored;
 }
 

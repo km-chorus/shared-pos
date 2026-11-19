@@ -3,7 +3,8 @@ import { useLocation } from 'react-router-dom';
 import { edition } from '../edition/edition.js';
 import { formToBody, loadCatalogue, productFromDto, productsApi, type ApiResult } from '../api/productsApi.js';
 import { batchFromDto, inventoryApi, loadStock, movementFromDto, receiptsFromMovements } from '../api/inventoryApi.js';
-import { applySale, nextReceiptNumber, SaleError, type CartLine, type PaymentInput } from './sales.js';
+import { loadSales, saleFromDto, salesApi } from '../api/salesApi.js';
+import { checkPayment, priceCart, SaleError, type CartLine, type PaymentInput } from './sales.js';
 import type { AdjustmentInput, ReceiptInput } from './stock.js';
 import type { Product, ProductActivity, ProductBatch, ProductStatus, SaleRecord, StockMovement, StockReceipt } from './types.js';
 import { describeChanges, type ProductFormValues } from '../pages/Products/utils/productValidation.js';
@@ -58,6 +59,8 @@ export type InventoryAction =
   | { type: 'merge'; products: Product[] }
   | { type: 'stock'; batches: ProductBatch[]; movements: StockMovement[]; receipt?: StockReceipt }
   | { type: 'sale'; batches: ProductBatch[]; movements: StockMovement[]; sale: SaleRecord }
+  | { type: 'sale-recorded'; batches: ProductBatch[]; movements: StockMovement[]; sale: SaleRecord }
+  | { type: 'stock-replace'; batches: ProductBatch[]; movements: StockMovement[]; receipts: StockReceipt[] }
   | { type: 'upsert'; product: Product; activity?: ProductActivity }
   | { type: 'notice'; notice: Notice | null };
 
@@ -91,6 +94,20 @@ export function inventoryReducer(state: InventoryState, action: InventoryAction)
         products: [...state.products.map((product) => fresh.get(product.id) ?? product), ...action.products.filter((product) => !known.has(product.id))],
       };
     }
+    case 'sale-recorded': {
+      // A sale the service recorded: its copies of the batches replace ours, its movements and the sale are added once.
+      if (state.sales.some((sale) => sale.id === action.sale.id)) return state;
+      const fresh = new Map(action.batches.map((batch) => [batch.id, batch]));
+      const seen = new Set(state.movements.map((movement) => movement.id));
+      return {
+        ...state,
+        batches: state.batches.map((batch) => fresh.get(batch.id) ?? batch),
+        movements: [...state.movements, ...action.movements.filter((movement) => !seen.has(movement.id))],
+        sales: [...state.sales, action.sale],
+      };
+    }
+    case 'stock-replace':
+      return { ...state, batches: action.batches, movements: action.movements, receipts: action.receipts };
     case 'sale':
       // Batches, ledger and sale change together in one update; a repeated sale id is ignored.
       if (state.sales.some((sale) => sale.id === action.sale.id)) return state;
@@ -140,7 +157,8 @@ interface InventoryValue extends InventoryState {
    * writes one Sale movement per batch and records the sale. Throws SaleError and changes nothing on failure.
    * `saleId` is chosen once per checkout; repeating it is refused, so a double click cannot sell twice.
    */
-  completeSale: (cart: CartLine[], payment: PaymentInput, saleId: string) => SaleRecord;
+  /** Records the sale through the service (one transaction). Rejects with SaleError and changes nothing on failure. */
+  completeSale: (cart: CartLine[], payment: PaymentInput, saleId: string) => Promise<SaleRecord>;
   /** Shows feedback on the current page, or on `path` when the action is about to navigate there. */
   showNotice: (tone: Notice['tone'], message: string, path?: string) => void;
   dismissNotice: () => void;
@@ -175,9 +193,17 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
           dispatch({ type: 'load-failed', message: stock.failure.message });
           return;
         }
-        dispatch({
-          type: 'loaded', products: result.data.products, truncated: result.data.truncated, stockTruncated: stock.data.truncated,
-          batches: stock.data.batches, activity: [], receipts: stock.data.receipts, movements: stock.data.movements, sales: [],
+        // Recorded sales (newest first, bounded) feed Sales History, the Dashboard and Reports.
+        void loadSales().then((sales) => {
+          if (cancelled) return;
+          if (!sales.ok) {
+            dispatch({ type: 'load-failed', message: sales.failure.message });
+            return;
+          }
+          dispatch({
+            type: 'loaded', products: result.data.products, truncated: result.data.truncated, stockTruncated: stock.data.truncated || sales.data.truncated,
+            batches: stock.data.batches, activity: [], receipts: stock.data.receipts, movements: stock.data.movements, sales: sales.data.sales,
+          });
         });
       });
     });
@@ -261,16 +287,31 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
     return { ok: true, data: movement };
   }, []);
 
-  const completeSale = useCallback((cart: CartLine[], payment: PaymentInput, saleId: string) => {
-    if (submittedSales.current.has(saleId)) throw new SaleError(['This sale has already been completed.']);
-    const at = new Date();
-    const receiptNumber = nextReceiptNumber(state.sales.map((sale) => sale.receiptNumber));
-    // Validated against the time of sale, not the session start, so a batch that expired since opening is never sold.
-    const result = applySale(state, cart, payment, { at: at.toISOString(), actor: ACTOR, newId, saleId, receiptNumber }, at);
+  const completeSale = useCallback(async (cart: CartLine[], payment: PaymentInput, saleId: string): Promise<SaleRecord> => {
+    // The same rules first, for a quick clear message; the service checks everything again in its transaction.
+    const priced = priceCart(cart, state.products, state.batches, new Date());
+    if (!priced.canCheckout) throw new SaleError(priced.issues);
+    const paid = checkPayment(priced.total, payment);
+    if (!paid.valid) throw new SaleError(Object.values(paid.errors));
+    if (submittedSales.current.has(saleId)) throw new SaleError(['This sale is already being recorded.']);
     submittedSales.current.add(saleId);
-    dispatch({ type: 'sale', batches: result.batches, movements: result.movements, sale: result.sale });
-    return result.sale;
-  }, [state]);
+    try {
+      const result = await salesApi.complete(cart, payment, saleId, priced.total);
+      if (!result.ok) {
+        // Stock or prices changed since the cart was built: bring this window up to date, then say why.
+        if (result.failure.code === 'INSUFFICIENT_STOCK' || result.failure.code === 'PRICE_CHANGED' || result.failure.code === 'STOCK_CHANGED') {
+          const stock = await loadStock();
+          if (stock.ok) dispatch({ type: 'stock-replace', batches: stock.data.batches, movements: stock.data.movements, receipts: stock.data.receipts });
+        }
+        throw new SaleError([result.failure.message]);
+      }
+      const sale = saleFromDto(result.data.sale);
+      dispatch({ type: 'sale-recorded', batches: result.data.batches.map(batchFromDto), movements: result.data.movements.map(movementFromDto), sale });
+      return sale;
+    } finally {
+      submittedSales.current.delete(saleId);
+    }
+  }, [state.products, state.batches]);
 
   const value = useMemo<InventoryValue>(() => ({
     ...state, now, getProduct, reload, createProduct, updateProduct, setProductStatus, refreshProduct, mergeProducts, receiveStock, adjustStock, completeSale,

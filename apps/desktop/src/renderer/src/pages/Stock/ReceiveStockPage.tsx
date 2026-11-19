@@ -53,6 +53,18 @@ export function ReceiveStockPage() {
     || draft.lines.some((line) => line.quantity !== '' || line.batchNumber !== '' || line.expiryDate !== ''));
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !done.current && currentLocation.pathname !== nextLocation.pathname);
 
+  // A failed load must say so; the draft only starts once products and stock have loaded.
+  if (store.status === 'error') {
+    return (
+      <div className="stock-page">
+        <Link className="back-link" to="/stock"><ChevronLeft size={16} aria-hidden="true" />Stock management</Link>
+        <div className="list-error" role="alert">
+          <p>Products and stock could not be loaded, so stock can’t be received right now. {store.loadError}</p>
+          <button className="button" type="button" onClick={store.reload}>Try again</button>
+        </div>
+      </div>
+    );
+  }
   if (store.status === 'loading' || !draft || !validation) return <LoadingState label="Loading products" />;
 
   const setLine = (key: string, patch: Partial<ReceiptLineDraft>) =>

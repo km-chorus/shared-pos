@@ -342,3 +342,20 @@ describe('payment scope: Cash and Mobile Money only', () => {
     expect(new Set(sales.map((sale) => sale.paymentMethod))).toEqual(new Set(['Cash', 'Mobile Money']));
   });
 });
+
+describe('batch selling prices (Task 18)', () => {
+  it('prices each FEFO batch at its own price when it has one, matching the service', async () => {
+    const { priceCart: price } = await import('../../../inventory/sales.js');
+    const now = new Date('2026-11-18T12:00:00');
+    const product = { id: 'p1', name: 'Amoxicillin', sku: 'AMX', status: 'active', sellingPrice: 9.5, unit: 'Pack', reorderLevel: 1 } as Parameters<typeof price>[1][number];
+    const base = { productId: 'p1', manufactureDate: null, unitCost: 4, receivedAt: '2026-11-01T09:00:00.000Z', receiptId: 'GRN-0001', status: 'active' as const };
+    const batches = [
+      { ...base, id: 'soon', batchNumber: 'SOON', quantity: 3, expiryDate: '2026-12-01', sellingPrice: 8 },
+      { ...base, id: 'late', batchNumber: 'LATE', quantity: 10, expiryDate: '2027-12-01', sellingPrice: null },
+    ];
+    const cart = price([{ productId: 'p1', quantity: 5 }], [product], batches, now);
+    expect(cart.total).toBe(43); // 3 × 8.00 + 2 × 9.50
+    expect(cart.lines[0]).toMatchObject({ lineTotal: 43, unitPrice: 8.6 });
+    expect(price([{ productId: 'p1', quantity: 2 }], [product], batches, now).total).toBe(16);
+  });
+});

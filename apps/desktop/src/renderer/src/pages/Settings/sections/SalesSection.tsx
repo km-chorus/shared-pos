@@ -6,8 +6,8 @@ import { SectionFrame, SettingsCard } from '../components/SectionFrame.js';
 import { useSectionDraft } from '../useSectionDraft.js';
 
 const PRINT_OPTIONS: Array<{ value: PrintPreference; label: string; description: string }> = [
+  { value: 'auto', label: 'Open the print dialog after every sale (recommended)', description: 'The Windows print dialog opens by itself; choose the receipt printer there. Cancelling it does not affect the sale.' },
   { value: 'preview', label: 'Show the receipt, print when I choose', description: 'After each sale the receipt appears with a Print button.' },
-  { value: 'auto', label: 'Open the print dialog after every sale', description: 'The print dialog opens by itself; choose the receipt printer there. Cancelling it does not affect the sale.' },
 ];
 
 /** How the point of sale behaves. Payment rules themselves (Cash or confirmed MoMo, stock checks) never change. */

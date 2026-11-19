@@ -5,6 +5,9 @@ import { unitLabel } from '../../../inventory/stock.js';
 import type { BatchRow, BatchSortKey, SortDirection } from '../../../inventory/batches.js';
 import { describeDaysToExpiry, ExpiryStatusBadge } from './ExpiryStatusBadge.js';
 import { nameWithPackaging } from '../../../inventory/packaging.js';
+import { StatusBadge } from '../../../components/ui/StatusBadge.js';
+import { unavailableText } from '../../../api/batchesApi.js';
+import type { Product } from '../../../inventory/types.js';
 
 interface BatchTableProps {
   rows: BatchRow[];
@@ -84,22 +87,24 @@ export function BatchTable(props: BatchTableProps) {
             </tr>
           )}
 
-          {!props.loading && props.rows.map(({ batch, product, status, daysToExpiry, available }) => {
-            const name = product ? nameWithPackaging(product) : 'Unknown product';
+          {!props.loading && props.rows.map(({ batch, product, status, daysToExpiry, available, productName, productSku, unit: rowUnit, unavailable }) => {
+            const name = product ? nameWithPackaging(product) : productName ?? 'Unknown product';
+            const unit = (product?.unit ?? rowUnit) as Product['unit'] | undefined;
+            const held = batch.status === 'quarantined' || batch.status === 'recalled';
             const label = batch.batchNumber ?? 'Untracked stock';
             return (
               <tr key={batch.id} className={batch.quantity <= 0 ? 'is-inactive' : undefined}>
                 <td className="col-product">
                   <Link className="row-title is-wrap" to={`/batches/${batch.id}`} title={name}>{name}</Link>
                 </td>
-                <td className="col-sku num code-text is-muted">{product?.sku ?? '—'}</td>
+                <td className="col-sku num code-text is-muted">{product?.sku ?? productSku ?? '—'}</td>
                 <td className="col-batch num code-text">{batch.batchNumber ?? <span className="is-muted">—</span>}</td>
                 <td className="col-qty is-end">
                   <span className="num qty-figure">{batch.quantity}</span>
-                  {product && <> <span className="unit-word">{unitLabel(batch.quantity, product.unit)}</span></>}
+                  {unit && <> <span className="unit-word">{unitLabel(batch.quantity, unit)}</span></>}
                   {batch.quantity <= 0
                     ? <span className="cell-sub">Used up</span>
-                    : !available && <span className="cell-sub text-danger">Not for sale</span>}
+                    : !available && <span className="cell-sub text-danger">Not for sale{unavailable && unavailable !== 'expired' ? `: ${unavailableText(unavailable)?.toLowerCase()}` : ''}</span>}
                 </td>
                 <td className="col-cost is-end num">{formatGhc(batch.unitCost)}</td>
                 <td className="col-mfg num is-muted">{batch.manufactureDate ? formatCalendarDate(batch.manufactureDate) : '—'}</td>
@@ -109,7 +114,9 @@ export function BatchTable(props: BatchTableProps) {
                     <span className={`cell-sub num${status === 'expired' ? ' text-danger' : ' text-warning'}`}>{describeDaysToExpiry(daysToExpiry)}</span>
                   )}
                 </td>
-                <td className="col-status"><ExpiryStatusBadge status={status} /></td>
+                <td className="col-status">
+                  {held ? <StatusBadge tone="danger">{batch.status === 'recalled' ? 'Recalled' : 'Quarantined'}</StatusBadge> : <ExpiryStatusBadge status={status} />}
+                </td>
                 <td className="col-received num is-muted">{receivedDay(batch.receivedAt)}</td>
                 <td className="col-actions">
                   <div className="row-actions">

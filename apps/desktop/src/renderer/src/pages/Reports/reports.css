@@ -73,3 +73,7 @@
 @media (max-width: 1240px) {
   .report-catalogue { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* How stock is valued, under the inventory figures; report loading errors. */
+.report-method { margin: -4px 0 16px; }
+.report-error { margin-bottom: 16px; }

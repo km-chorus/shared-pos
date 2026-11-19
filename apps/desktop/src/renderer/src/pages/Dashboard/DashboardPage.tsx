@@ -1,23 +1,43 @@
 import { useState } from 'react';
-import { useInventory } from '../../inventory/InventoryStore.js';
+import { RefreshCw } from 'lucide-react';
+import type { DashboardSummaryDto } from '@pos/shared-types';
+import { reportsApi } from '../../api/reportsApi.js';
+import { salesApi, saleFromDto } from '../../api/salesApi.js';
+import type { ApiResult } from '../../api/productsApi.js';
+import type { SaleRecord } from '../../inventory/types.js';
 import { useSettings } from '../../settings/SettingsStore.js';
-import { summarizeStock } from '../../inventory/stock.js';
-import { summarizeSales } from '../Sales/utils/salesQuery.js';
+import { useInventory } from '../../inventory/InventoryStore.js';
+import { expiryWindows } from '../../lib/stockRules.js';
+import { useReport } from '../Reports/utils/useReport.js';
 import { AttentionList } from './components/AttentionList.js';
 import { DashboardHeader } from './components/DashboardHeader.js';
 import { InventoryCard } from './components/InventoryCard.js';
 import { RecentTransactions } from './components/RecentTransactions.js';
 import { SalesTodayCard } from './components/SalesTodayCard.js';
 import './dashboard.css';
-import {
-  calculateDashboardKpis,
-  getAttentionItems,
-  getExpiryRunway,
-  getLowStock,
-  resolveDateRange,
-} from './utils/dashboardMetrics.js';
+import { getAttentionItems, type ExpiryItem, type LowStockItem } from './utils/dashboardMetrics.js';
 
 const monthFormatter = new Intl.DateTimeFormat('en-GH', { month: 'long' });
+
+/** The dashboard's figures and the latest sales, together. */
+async function loadDashboard(): Promise<ApiResult<{ summary: DashboardSummaryDto; recent: SaleRecord[]; total: number }>> {
+  const [summary, recent] = await Promise.all([reportsApi.dashboard(), salesApi.list({ pageSize: 5, status: 'completed' })]);
+  if (!summary.ok) return summary;
+  if (!recent.ok) return recent;
+  return { ok: true, data: { summary: summary.data, recent: recent.data.items.map(saleFromDto), total: recent.data.meta.total } };
+}
+
+/** The service's attention lists in the shapes the attention list ranks. */
+export function attentionInputs(summary: DashboardSummaryDto): { expiry: ExpiryItem[]; lowStock: LowStockItem[] } {
+  const critical = expiryWindows().first;
+  return {
+    expiry: summary.expiring.map((batch) => ({
+      id: batch.batchId, productName: batch.productName, batchNumber: batch.batchNumber ?? '—', quantity: batch.quantity, expiryDate: batch.expiryDate, daysRemaining: batch.daysRemaining,
+      state: batch.daysRemaining < 0 ? 'expired' : batch.daysRemaining <= critical ? 'critical' : 'approaching',
+    })),
+    lowStock: summary.lowStock.map((product) => ({ id: product.productId, name: product.name, code: product.sku, available: product.available, reorderLevel: product.reorderLevel, critical: product.available === 0 })),
+  };
+}
 
 /**
  * Layout on a 12-column grid, two rows, read left to right and top to bottom:
@@ -27,62 +47,59 @@ const monthFormatter = new Intl.DateTimeFormat('en-GH', { month: 'long' });
  *   ┌ Recent transactions (8) ────────┐ ┌ Needs attention (4) ┐   detail: the records behind them
  *   └─────────────────────────────────┘ └─────────────────────┘
  *
- * Left column is money, right column is stock. Cards in a row share their height,
- * and both lists use the same 56px row so their rows line up across the page.
+ * Every figure comes from the dashboard service, for the business date: sales as charged, profit at the
+ * cost of the batches sold, stock and expiry from the database. Nothing is worked out in the page.
  */
 export function DashboardPage() {
   const [now] = useState(() => new Date());
-
-  const inventory = useInventory();
-  // Sales come from the shared store: the demonstration history plus every sale completed at the point of sale.
-  const data = { sales: inventory.sales };
-  const today = calculateDashboardKpis(data.sales, resolveDateRange('today', now));
-  const month = calculateDashboardKpis(data.sales, resolveDateRange('thisMonth', now));
-  // Stock figures come from the shared inventory, so receipts and adjustments show here at once.
-  const loadingStock = inventory.status === 'loading';
-  const lowStock = getLowStock(inventory.products, inventory.batches, inventory.now);
-  const expiry = getExpiryRunway(inventory.products, inventory.batches, inventory.now);
-  // Low-stock items join the attention list only while low-stock alerts are on (Settings, Inventory preferences).
   const { settings } = useSettings();
-  const attention = getAttentionItems(expiry, settings.inventory.lowStockAlerts ? lowStock : []);
-  // Today's takings split by method, using Sales history's own summary (completed sales only).
-  const todayRange = resolveDateRange('today', now);
-  const todaySplit = summarizeSales(data.sales.filter((sale) => {
-    const at = new Date(sale.soldAt).getTime();
-    return at >= todayRange.start.getTime() && at <= todayRange.end.getTime();
-  })).byMethod;
-  const todayByMethod = { cash: todaySplit.Cash.amount, momo: todaySplit['Mobile Money'].amount };
-  // Products with anything sellable now: expired and empty batches do not count.
-  const inStock = inventory.products.filter((product) => summarizeStock(product, inventory.batches, inventory.now).available > 0).length;
-  const completedSales = data.sales
-    .filter((sale) => sale.status === 'Completed' && new Date(sale.soldAt) <= now)
-    .sort((left, right) => right.soldAt.localeCompare(left.soldAt));
+  const inventory = useInventory();
+  // Reloads when stock or sales change in this window (a sale at the till, a delivery, an adjustment).
+  const dashboard = useReport(loadDashboard, `${inventory.sales.length}|${inventory.movements.length}`);
+  const data = dashboard.data;
+  const summary = data?.summary;
+  const attention = summary ? (() => {
+    const inputs = attentionInputs(summary);
+    // Low-stock items join the attention list only while low-stock alerts are on (Settings, Inventory preferences).
+    return getAttentionItems(inputs.expiry, settings.inventory.lowStockAlerts ? inputs.lowStock : []);
+  })() : [];
+  const money = (value: string | undefined) => Number(value ?? 0);
 
   return (
     <div className="dashboard">
       <DashboardHeader now={now} />
+      {dashboard.error && (
+        <div className="list-error" role="alert">
+          <p>The dashboard figures could not be loaded. {dashboard.error}</p>
+          <button className="button" type="button" onClick={dashboard.retry}><RefreshCw size={15} aria-hidden="true" />Try again</button>
+        </div>
+      )}
 
       <div className="dash-grid">
         <SalesTodayCard
-          todayRevenue={today.revenue}
-          todayTransactions={today.transactions}
-          todayByMethod={todayByMethod}
-          monthLabel={monthFormatter.format(now)}
-          monthRevenue={month.revenue}
-          monthTransactions={month.transactions}
-          lastSale={completedSales[0]}
-          asOf={now}
+          loading={!summary}
+          todayRevenue={money(summary?.sales.today.netSales)}
+          todayTransactions={summary?.sales.today.transactions ?? 0}
+          todayProfit={money(summary?.sales.today.grossProfit)}
+          yesterdayRevenue={money(summary?.sales.yesterday.netSales)}
+          todayByMethod={{ cash: money(summary?.todayByMethod.cash), momo: money(summary?.todayByMethod.momo) }}
+          week={{ revenue: money(summary?.sales.thisWeek.netSales), previous: money(summary?.sales.lastWeek.netSales) }}
+          month={{ label: monthFormatter.format(now), revenue: money(summary?.sales.thisMonth.netSales), previous: money(summary?.sales.lastMonth.netSales), profit: money(summary?.sales.thisMonth.grossProfit) }}
+          outstanding={money(summary?.outstanding)}
+          lastSale={data?.recent[0]}
+          asOf={summary ? new Date(summary.asOf) : now}
         />
         <InventoryCard
-          loading={loadingStock}
-          totalProducts={inventory.products.length}
-          inStock={inStock}
-          lowStock={lowStock.length}
-          expiringSoon={expiry.filter((item) => item.state !== 'expired').length}
-          expired={expiry.filter((item) => item.state === 'expired').length}
+          loading={!summary}
+          totalProducts={summary?.inventory.totalProducts ?? 0}
+          inStock={summary?.inventory.inStock ?? 0}
+          lowStock={summary?.inventory.lowStock ?? 0}
+          expiringSoon={summary?.inventory.expiringBatches ?? 0}
+          expired={summary?.inventory.expiredBatches ?? 0}
+          horizonDays={summary?.inventory.horizonDays}
         />
-        <RecentTransactions sales={completedSales} total={completedSales.length} />
-        <AttentionList items={attention} loading={loadingStock} />
+        <RecentTransactions sales={data?.recent ?? []} total={data?.total ?? 0} />
+        <AttentionList items={attention} loading={!summary} />
       </div>
     </div>
   );

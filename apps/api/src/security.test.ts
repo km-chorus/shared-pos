@@ -165,3 +165,17 @@ describe('configuration', () => {
     expect(() => testConfig({ BUSINESS_EDITION: 'hardware' })).toThrow();
   });
 });
+
+describe('stock history is append-only', () => {
+  it('no application code edits or deletes stock movements, or deletes batches', () => {
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'apps/api/src'], { cwd: repoRoot, encoding: 'utf8' })
+      .split(/\r?\n/).filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts') && !file.includes('/test/'));
+    expect(files.length).toBeGreaterThan(10);
+    for (const file of files) {
+      const source = readFileSync(`${repoRoot}${file}`, 'utf8');
+      expect(source, file).not.toMatch(/inventoryMovement\.(update|updateMany|delete|deleteMany|upsert)\b/);
+      expect(source, file).not.toMatch(/productBatch\.(delete|deleteMany)\b/);
+      expect(source, file).not.toMatch(/(UPDATE|DELETE FROM)\s+`?inventory_movements/i);
+    }
+  });
+});

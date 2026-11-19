@@ -7,6 +7,11 @@ import { LocalApiClient } from './api-client';
 import { PRODUCT_CHANNELS } from './product-ipc';
 import { INVENTORY_CHANNELS } from './inventory-ipc';
 import { BACKUP_CHANNELS } from './backup-ipc';
+import { CLOUD_CHANNELS } from './cloud-ipc';
+import { BATCH_CHANNELS } from './batch-ipc';
+import { SALES_CHANNELS } from './sales-ipc';
+import { REPORT_CHANNELS } from './reports-ipc';
+import { SETTINGS_CHANNELS } from './settings-ipc';
 import { isTrustedRendererUrl } from './ipc-security';
 
 const source = (path: string) => readFileSync(join(__dirname, path), 'utf8');
@@ -40,11 +45,11 @@ describe('Electron window security (static)', () => {
     expect(preload).not.toMatch(/ipcRenderer\.(send|on|once|sendSync|postMessage)\b/);
     expect(preload).not.toMatch(/ipcRenderer[,\s]*\}?\s*\)?\s*;?\s*$/m);
     const channels = [...preload.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map((match) => match[1]);
-    expect(channels.sort()).toEqual(['runtime:get-status', ...AUTH_CHANNELS, ...PRODUCT_CHANNELS, ...INVENTORY_CHANNELS, ...BACKUP_CHANNELS].sort());
+    expect(channels.sort()).toEqual(['runtime:get-status', ...AUTH_CHANNELS, ...PRODUCT_CHANNELS, ...INVENTORY_CHANNELS, ...BACKUP_CHANNELS, ...CLOUD_CHANNELS, ...BATCH_CHANNELS, ...SALES_CHANNELS, ...REPORT_CHANNELS, ...SETTINGS_CHANNELS].sort());
   });
 
   it('never stores tokens in browser storage', () => {
-    for (const file of ['index.ts', 'auth-ipc.ts', 'product-ipc.ts', 'inventory-ipc.ts', 'backup-ipc.ts', 'backup-key.ts', 'api-client.ts', '../preload/index.ts']) {
+    for (const file of ['index.ts', 'auth-ipc.ts', 'product-ipc.ts', 'inventory-ipc.ts', 'batch-ipc.ts', 'sales-ipc.ts', 'reports-ipc.ts', 'backup-ipc.ts', 'backup-key.ts', 'cloud-ipc.ts', 'google-oauth.ts', 'api-client.ts', '../preload/index.ts']) {
       expect(source(file)).not.toMatch(/\b(localStorage|sessionStorage|indexedDB)\s*[.[]/);
     }
   });

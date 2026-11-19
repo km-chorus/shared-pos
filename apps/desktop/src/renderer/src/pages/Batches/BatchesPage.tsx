@@ -1,23 +1,17 @@
-import { useMemo } from 'react';
-import { PackagePlus, Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PackagePlus, RefreshCw, Search } from 'lucide-react';
+import type { BatchListResult, BatchSummaryDto, ExpiryReportDto } from '@pos/shared-types';
 import { Link, useSearchParams } from 'react-router-dom';
 import { InlineNotice } from '../../components/ui/InlineNotice.js';
 import { Pagination } from '../../components/ui/Pagination.js';
-import { paginate } from '../../lib/pagination.js';
 import { useInventory } from '../../inventory/InventoryStore.js';
 import {
-  buildBatchRows,
-  EXPIRY_ALERT_BAND_IDS,
   EXPIRY_STATUS_LABELS,
   EXPIRY_STATUSES,
-  expiryAlerts,
-  filterBatches,
-  sortBatches,
-  summarizeBatches,
   type BatchDateField,
   type BatchSortKey,
-  type ExpiryStatus,
 } from '../../inventory/batches.js';
+import { BATCH_HOLD_LABELS, batchesApi, listParamsFor, overviewFromSummary, rowFromDetail, type BatchFilterStatus } from '../../api/batchesApi.js';
 import { BatchSummary } from './components/BatchSummary.js';
 import { BatchTable } from './components/BatchTable.js';
 import { ExpiryAlerts } from './components/ExpiryAlerts.js';
@@ -29,8 +23,10 @@ const PAGE_SIZES = [10, 25, 50] as const;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Every view setting lives in the URL, so dashboard links and the back button land on the same view. */
+const STATUS_FILTERS: BatchFilterStatus[] = [...EXPIRY_STATUSES, 'quarantined', 'recalled'];
+
 function readParams(params: URLSearchParams) {
-  const status = params.get('status') as ExpiryStatus | null;
+  const status = params.get('status') as BatchFilterStatus | null;
   const sort = params.get('sort') as BatchSortKey | null;
   const size = Number(params.get('size'));
   const date = (key: string) => {
@@ -40,7 +36,7 @@ function readParams(params: URLSearchParams) {
   return {
     tab: params.get('tab') === 'alerts' ? 'alerts' as const : 'batches' as const,
     search: params.get('q') ?? '',
-    status: status && EXPIRY_STATUSES.includes(status) ? status : 'all' as const,
+    status: status && STATUS_FILTERS.includes(status) ? status : 'all' as BatchFilterStatus,
     productId: params.get('product') ?? '',
     dateField: (params.get('date') === 'received' ? 'received' : 'expiry') as BatchDateField,
     from: date('from'),
@@ -71,32 +67,77 @@ function writeParams(query: BatchQuery): URLSearchParams {
   return params;
 }
 
+/**
+ * Batch and expiry, served by the batch service: the list is filtered, sorted and paged on the server, and
+ * every expiry status, day count and warning band is worked out there for the business date.
+ */
 export function BatchesPage() {
   const store = useInventory();
   const [params, setParams] = useSearchParams();
   const query = readParams(params);
   const update = (patch: Partial<BatchQuery>) => setParams(writeParams({ ...query, ...patch }), { replace: true });
-  const loading = store.status === 'loading';
 
-  const rows = useMemo(() => buildBatchRows(store.batches, store.products, store.now), [store.batches, store.products, store.now]);
-  const overview = useMemo(() => summarizeBatches(rows), [rows]);
-  const alerts = useMemo(() => expiryAlerts(rows), [rows]);
-  const alertCount = EXPIRY_ALERT_BAND_IDS.reduce((count, band) => count + alerts[band].length, 0);
+  const [list, setList] = useState<BatchListResult | null>(null);
+  const [summary, setSummary] = useState<BatchSummaryDto | null>(null);
+  const [report, setReport] = useState<ExpiryReportDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [listLoading, setListLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+
+  // Search waits for a pause in typing; every other change loads at once.
+  const [search, setSearch] = useState(query.search);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(query.search), 250);
+    return () => window.clearTimeout(timer);
+  }, [query.search]);
+  const listKey = JSON.stringify(listParamsFor({ ...query, search }));
+
+  useEffect(() => {
+    let current = true;
+    setListLoading(true);
+    void batchesApi.list(JSON.parse(listKey)).then((result) => {
+      if (!current) return;
+      setListLoading(false);
+      if (result.ok) { setList(result.data); setError(null); } else setError(result.failure.message);
+    });
+    return () => { current = false; };
+  }, [listKey, attempt, store.batches]);
+
+  useEffect(() => {
+    let current = true;
+    void Promise.all([batchesApi.summary(), batchesApi.expiry()]).then(([summaryResult, reportResult]) => {
+      if (!current) return;
+      if (summaryResult.ok) setSummary(summaryResult.data); else setError(summaryResult.failure.message);
+      if (reportResult.ok) setReport(reportResult.data);
+    });
+    return () => { current = false; };
+  }, [attempt, store.batches]);
+
+  // A filter that shrinks the list never leaves the owner on an empty page.
+  useEffect(() => {
+    if (list && list.items.length === 0 && list.meta.total > 0 && query.page > list.meta.totalPages) update({ page: list.meta.totalPages });
+  }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const loading = listLoading && !list;
+  const rows = useMemo(() => (list?.items ?? []).map((item) => rowFromDetail(item, store.getProduct(item.productId))), [list, store]);
+  const overview = summary ? overviewFromSummary(summary) : null;
+  const horizon = summary ? Math.max(...summary.warningDays) : null;
+  const alertCount = report ? report.expired.length + report.bands.reduce((count, band) => count + band.items.length, 0) : null;
   // Only products that have ever had a batch are worth filtering by.
   const productOptions = useMemo(() => {
     const ids = new Set(store.batches.map((batch) => batch.productId));
     return store.products.filter((product) => ids.has(product.id)).sort((left, right) => left.name.localeCompare(right.name));
   }, [store.batches, store.products]);
 
-  const filter = { search: query.search, status: query.status, productId: query.productId, dateField: query.dateField, from: query.from, to: query.to, includeEmpty: query.includeEmpty };
-  const visible = sortBatches(filterBatches(rows, filter), query.sortKey, query.sortDirection);
-  const page = paginate(visible, query.page, query.pageSize);
-
   const sort = (key: BatchSortKey) => update({ sortKey: key, sortDirection: query.sortKey === key && query.sortDirection === 'asc' ? 'desc' : 'asc', page: 1 });
   const clear = () => update({ search: '', status: 'all', productId: '', from: '', to: '', includeEmpty: false, page: 1 });
   const filtered = query.search !== '' || query.status !== 'all' || query.productId !== '' || query.from !== '' || query.to !== '' || query.includeEmpty;
-  const hasAnyBatch = rows.length > 0;
-  const emptyReason = loading ? null : !hasAnyBatch ? 'none' : visible.length === 0 ? 'no-match' : null;
+  const total = list?.meta.total ?? 0;
+  const anyBatch = summary ? summary.withStock.batches > 0 || filtered || total > 0 : true;
+  const emptyReason = loading || total > 0 ? null : !anyBatch && !filtered ? 'none' : 'no-match';
+  const pageSize = list?.meta.pageSize ?? query.pageSize;
+  const first = total === 0 ? 0 : (query.page - 1) * pageSize + 1;
 
   return (
     <div className="stock-page batches-page">
@@ -114,8 +155,14 @@ export function BatchesPage() {
       </header>
 
       {store.notice && <InlineNotice key={store.notice.id} tone={store.notice.tone} message={store.notice.message} onDismiss={store.dismissNotice} />}
+      {error && (
+        <div className="list-error" role="alert">
+          <p>The batches could not be loaded. {error}</p>
+          <button className="button" type="button" onClick={retry}><RefreshCw size={15} aria-hidden="true" />Try again</button>
+        </div>
+      )}
 
-      <BatchSummary overview={loading ? null : overview} activeStatus={query.status} onSelectStatus={(status) => update({ status, tab: 'batches', page: 1 })} />
+      <BatchSummary overview={overview} horizon={horizon} today={summary?.today ?? null} activeStatus={query.status} onSelectStatus={(status) => update({ status, tab: 'batches', page: 1 })} />
 
       <section className="card stock-card-main">
         <div className="tabs-row" role="tablist" aria-label="Batch views">
@@ -124,7 +171,7 @@ export function BatchesPage() {
           </button>
           <button type="button" role="tab" id="tab-alerts" aria-controls="panel-alerts" aria-selected={query.tab === 'alerts'} className={`tab${query.tab === 'alerts' ? ' is-active' : ''}`} onClick={() => update({ tab: 'alerts' })}>
             Expiry alerts
-            <span className={`tab-count num${!loading && alertCount > 0 ? ' is-alert' : ''}`}>{loading ? '—' : alertCount}</span>
+            <span className={`tab-count num${alertCount ? ' is-alert' : ''}`}>{alertCount ?? '—'}</span>
           </button>
         </div>
 
@@ -139,9 +186,11 @@ export function BatchesPage() {
               <div className="filter-group">
                 <label className="filter-field">
                   <span>Status</span>
-                  <select value={query.status} onChange={(event) => update({ status: event.target.value as ExpiryStatus | 'all', page: 1 })}>
+                  <select value={query.status} onChange={(event) => update({ status: event.target.value as BatchFilterStatus, page: 1 })}>
                     <option value="all">All statuses</option>
                     {EXPIRY_STATUSES.map((status) => <option key={status} value={status}>{EXPIRY_STATUS_LABELS[status]}</option>)}
+                    <option value="quarantined">{BATCH_HOLD_LABELS.quarantined}</option>
+                    <option value="recalled">{BATCH_HOLD_LABELS.recalled}</option>
                   </select>
                 </label>
                 <label className="filter-field">
@@ -176,7 +225,7 @@ export function BatchesPage() {
               </div>
             </div>
             <BatchTable
-              rows={page.rows}
+              rows={rows}
               loading={loading}
               sortKey={query.sortKey}
               sortDirection={query.sortDirection}
@@ -184,13 +233,13 @@ export function BatchesPage() {
               onSort={sort}
               onClear={clear}
             />
-            {!loading && visible.length > 0 && (
+            {!loading && total > 0 && list && (
               <Pagination
-                page={page.page}
-                pageCount={page.pageCount}
-                total={page.total}
-                firstIndex={page.firstIndex}
-                lastIndex={page.lastIndex}
+                page={list.meta.page}
+                pageCount={list.meta.totalPages}
+                total={total}
+                firstIndex={first}
+                lastIndex={Math.min(total, first + list.items.length - 1)}
                 pageSize={query.pageSize}
                 pageSizeOptions={PAGE_SIZES}
                 itemLabel="batches"
@@ -201,7 +250,7 @@ export function BatchesPage() {
           </div>
         ) : (
           <div role="tabpanel" id="panel-alerts" aria-labelledby="tab-alerts">
-            <ExpiryAlerts groups={loading ? null : alerts} />
+            <ExpiryAlerts report={report} getProduct={store.getProduct} />
           </div>
         )}
       </section>

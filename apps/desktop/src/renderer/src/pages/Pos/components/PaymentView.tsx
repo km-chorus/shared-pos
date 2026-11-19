@@ -14,7 +14,7 @@ interface PaymentViewProps {
   cart: PricedCart;
   onBack: () => void;
   /** Completes the sale. Throws with a message when it cannot; nothing has changed in that case. */
-  onComplete: (payment: PaymentInput) => void;
+  onComplete: (payment: PaymentInput) => Promise<void>;
 }
 
 /** Cash and Mobile Money are the only methods offered; the list comes from PAYMENT_METHODS. */
@@ -28,6 +28,8 @@ export function PaymentView({ cart, onBack, onComplete }: PaymentViewProps) {
   const [attempted, setAttempted] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** While the service records the sale; the complete button is held. */
+  const [recording, setRecording] = useState(false);
   // Set synchronously on the first confirm, so a second click before React re-renders does nothing.
   const submitting = useRef(false);
   const cashRef = useRef<HTMLDivElement>(null);
@@ -50,18 +52,21 @@ export function PaymentView({ cart, onBack, onComplete }: PaymentViewProps) {
     if (!check.valid) return;
     // Sales preference: with confirmation off, a valid payment completes at once. Every check still runs.
     if (settings.sales.confirmBeforeComplete) setConfirming(true);
-    else confirm();
+    else void confirm();
   };
 
-  const confirm = () => {
+  const confirm = async () => {
     if (submitting.current) return;
     submitting.current = true;
+    setRecording(true);
     setConfirming(false);
     try {
-      onComplete(payment);
+      await onComplete(payment);
     } catch (failure) {
       submitting.current = false;
       setError(failure instanceof Error ? failure.message : 'The sale could not be completed.');
+    } finally {
+      setRecording(false);
     }
   };
 
@@ -169,8 +174,8 @@ export function PaymentView({ cart, onBack, onComplete }: PaymentViewProps) {
             <div><dt>Amount received</dt><dd className="num">{payment.method === 'Cash' && !payment.amountReceived.trim() ? '—' : formatGhc(check.amountReceived)}</dd></div>
             <div className="pay-change"><dt>Change due</dt><dd className="num">{formatGhc(check.change)}</dd></div>
           </dl>
-          <button className="button button-primary pos-checkout" type="button" onClick={requestComplete}>
-            Complete sale
+          <button className="button button-primary pos-checkout" type="button" onClick={requestComplete} disabled={recording} aria-busy={recording}>
+            {recording ? 'Recording sale…' : 'Complete sale'}
           </button>
         </footer>
       </section>
@@ -179,7 +184,7 @@ export function PaymentView({ cart, onBack, onComplete }: PaymentViewProps) {
         open={confirming}
         title="Complete this sale?"
         confirmLabel="Complete sale"
-        onConfirm={confirm}
+        onConfirm={() => void confirm()}
         onCancel={() => setConfirming(false)}
       >
         <ul className="dialog-list">

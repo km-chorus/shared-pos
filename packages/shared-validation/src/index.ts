@@ -54,6 +54,11 @@ export const runtimeEnvironmentSchema = z.object({
   MYSQL_BIN_DIR: z.preprocess(blankToUndefined, z.string().min(3).max(260).optional()),
   /** Folder of the Prisma migrations shipped with the app (used to bring a restored older backup up to date). */
   MIGRATIONS_DIR: z.preprocess(blankToUndefined, z.string().min(3).max(260).optional()),
+  /**
+   * Apply the shipped database migrations at start-up (the packaged app, with its own MySQL). Off by default:
+   * during development migrations are run by hand with `npm run db:migrate:deploy`.
+   */
+  AUTO_MIGRATE: z.preprocess(blankToUndefined, z.enum(['0', '1', 'false', 'true']).default('0').transform((value) => value === '1' || value === 'true')),
   /** Recorded in each backup's manifest. */
   APP_VERSION: z.preprocess(blankToUndefined, z.string().max(40).default('0.1.0')),
   /** Google OAuth client for the Drive backup (a "Desktop app" client from the owner's Google Cloud project). */

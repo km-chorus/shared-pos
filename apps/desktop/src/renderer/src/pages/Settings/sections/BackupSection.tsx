@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DatabaseBackup, FileUp, HardDriveDownload, History, KeyRound, RefreshCw, ShieldCheck, TriangleAlert, Usb } from 'lucide-react';
-import type { BackupHistoryDto, BackupStatusDto, BackupSummaryDto, RestoreJobDto, RestorePreflightDto } from '@pos/shared-types';
+import { Cloud, CloudDownload, CloudUpload, DatabaseBackup, FileUp, HardDriveDownload, History, KeyRound, RefreshCw, ShieldCheck, TriangleAlert, Usb } from 'lucide-react';
+import type { BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto } from '@pos/shared-types';
+import { cloudApi, cloudIsBusy, cloudStateLabel, cloudUploadLabel, quotaText, uploadPercent } from '../../../api/cloudApi.js';
 import { ConfirmationDialog } from '../../../components/ui/ConfirmationDialog.js';
 import { Field, Switch, TextInput } from '../../../components/ui/form/FormControls.js';
 import { StatusBadge } from '../../../components/ui/StatusBadge.js';
@@ -24,9 +25,13 @@ export function BackupSection({ onDirtyChange }: { onDirtyChange: (dirty: boolea
   const [loadError, setLoadError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<SectionFeedback | null>(null);
   const [working, setWorking] = useState<string | null>(null);
+  const [cloud, setCloud] = useState<CloudStatusDto | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const [statusResult, listResult, historyResult] = await Promise.all([backupApi.status(), backupApi.list(), backupApi.history()]);
+    const [statusResult, listResult, historyResult, cloudResult] = await Promise.all([backupApi.status(), backupApi.list(), backupApi.history(), cloudApi.status()]);
+    // Google Drive is optional: its status failing never hides the local backups.
+    if (cloudResult.ok) { setCloud(cloudResult.data); setCloudError(null); } else setCloudError(cloudResult.failure.message);
     if (!statusResult.ok) { setLoadError(statusResult.failure.message); return; }
     setLoadError(null);
     setStatus(statusResult.data);
@@ -35,12 +40,13 @@ export function BackupSection({ onDirtyChange }: { onDirtyChange: (dirty: boolea
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  // While the service is busy (a scheduled backup, a USB copy), keep the screen current.
+  // While the service is busy (a scheduled backup, a USB copy, a Drive upload), keep the screen current.
+  const cloudBusy = cloudIsBusy(cloud);
   useEffect(() => {
-    if (!status?.running) return undefined;
-    const timer = window.setInterval(() => void refresh(), 1500);
+    if (!status?.running && !cloudBusy) return undefined;
+    const timer = window.setInterval(() => void refresh(), status?.running ? 1500 : 2500);
     return () => window.clearInterval(timer);
-  }, [status?.running, refresh]);
+  }, [status?.running, cloudBusy, refresh]);
 
   const act: Act = async (label, run, success) => {
     setWorking(label);
@@ -104,8 +110,9 @@ export function BackupSection({ onDirtyChange }: { onDirtyChange: (dirty: boolea
 
       <ScheduleCard key={`${status.schedule.time}-${status.schedule.enabled}-${status.retention.daily}-${status.retention.monthly}`} status={status} onDirtyChange={onDirtyChange} onSaved={refresh} onFeedback={setFeedback} />
       <UsbCard status={status} working={working} act={act} />
-      <BackupList backups={backups} history={history} busy={Boolean(status.running) || working !== null} act={act} />
-      <RestoreCard status={status} backups={backups} onFeedback={setFeedback} onChanged={refresh} />
+      <CloudCard cloud={cloud} loadError={cloudError} keyReady={status.keyReady} onChanged={refresh} onFeedback={setFeedback} />
+      <BackupList backups={backups} history={history} busy={Boolean(status.running) || working !== null} act={act} showCloud={Boolean(cloud && cloud.state !== 'not-configured')} />
+      <RestoreCard status={status} backups={backups} cloud={cloud} onFeedback={setFeedback} onChanged={refresh} />
     </SectionFrame>
   );
 }
@@ -249,9 +256,124 @@ function UsbCard({ status, working, act }: { status: BackupStatusDto; working: s
   );
 }
 
+/* ---------- Google Drive ---------- */
+
+function CloudCard({ cloud, loadError, keyReady, onChanged, onFeedback }: { cloud: CloudStatusDto | null; loadError: string | null; keyReady: boolean; onChanged: () => Promise<void>; onFeedback: (feedback: SectionFeedback | null) => void }) {
+  const [connecting, setConnecting] = useState(false);
+  const [working, setWorking] = useState<string | null>(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+
+  const connect = async () => {
+    setConnecting(true);
+    onFeedback(null);
+    const result = await cloudApi.connect();
+    setConnecting(false);
+    // Cancelling is the owner's own choice: say so quietly, not as an error.
+    if (!result.ok) onFeedback({ tone: result.failure.code === 'CLOUD_CONNECT_CANCELLED' ? 'info' : 'error', message: result.failure.message });
+    else onFeedback({ tone: 'success', message: result.message ?? 'Google Drive connected.' });
+    await onChanged();
+  };
+
+  const run = async (label: string, action: () => Promise<{ ok: boolean; message?: string; failure?: { message: string } }>, success: string) => {
+    setWorking(label);
+    onFeedback(null);
+    const result = await action();
+    setWorking(null);
+    onFeedback(result.ok ? { tone: 'success', message: result.message && label === 'disconnect' ? result.message : success } : { tone: 'error', message: result.failure?.message ?? 'Something went wrong.' });
+    await onChanged();
+  };
+
+  if (!cloud) {
+    return (
+      <SettingsCard title="Google Drive (off-site copy)" aside={<StatusBadge tone="neutral">Unavailable</StatusBadge>}>
+        <p className="field-hint">The Google Drive status could not be loaded{loadError ? `: ${loadError}` : '.'} Local and USB backups are not affected.</p>
+      </SettingsCard>
+    );
+  }
+
+  const badge = cloudStateLabel(cloud);
+  const percent = uploadPercent(cloud.progress);
+  const quota = quotaText(cloud.quota, formatBytes);
+  const busy = connecting || working !== null;
+  return (
+    <SettingsCard title="Google Drive (off-site copy)" aside={<StatusBadge tone={badge.tone}>{connecting ? 'Waiting for sign-in' : badge.label}</StatusBadge>}>
+      <p className="field-hint settings-card-intro">
+        An extra copy of every backup goes to the app's own folder in your Google Drive, so the business can be recovered even if this computer and the USB drive are lost together. Backups are encrypted with the recovery password <strong>before</strong> they leave this computer: Google can't read them, and the app can see only the files it put there itself.
+      </p>
+
+      {cloud.state === 'not-configured' && (
+        <div className="settings-rule" role="note"><Cloud size={18} aria-hidden="true" /><p><strong>Google Drive isn't set up for this installation.</strong> Whoever installed the app needs to add a Google sign-in client first (see docs/GOOGLE_DRIVE_SETUP.md). Local and USB backups work without it.</p></div>
+      )}
+      {cloud.state === 'reconnect-needed' && (
+        <div className="settings-rule is-warning" role="alert"><TriangleAlert size={18} aria-hidden="true" /><p><strong>Google no longer accepts this app's access.</strong> It was removed from the Google account, the password was changed, or it expired. Uploads are paused; waiting backups are kept and upload after you connect again.</p></div>
+      )}
+      {cloud.state === 'connected' && cloud.lastError?.kind === 'quota' && (
+        <div className="settings-rule is-warning" role="alert"><TriangleAlert size={18} aria-hidden="true" /><p><strong>Your Google Drive is full.</strong> Free up space in Google Drive (or buy more storage), then choose Retry failed uploads. Backups on this computer and the USB drive are not affected.</p></div>
+      )}
+      {cloud.state !== 'not-configured' && !keyReady && <p className="field-hint">Uploads start once a recovery password is set, because only encrypted backups are ever uploaded.</p>}
+
+      {cloud.state === 'connected' && (
+        <dl className="backup-facts">
+          <div><dt>Google account</dt><dd>{cloud.account?.email ?? cloud.account?.name ?? 'Connected (account name not available yet)'}</dd></div>
+          <div><dt>Folder</dt><dd>{cloud.folder.path}{cloud.folder.ready ? '' : ' (made with the first upload)'}</dd></div>
+          <div><dt>Last upload</dt><dd>{cloud.lastUploadAt ? formatDateTime(cloud.lastUploadAt) : 'None yet'}</dd></div>
+          <div><dt>Uploads</dt><dd>{cloud.uploaded} on Drive · {cloud.pending} waiting · <span className={cloud.failed > 0 ? 'text-danger' : undefined}>{cloud.failed} failed</span>{cloud.failed > 0 && cloud.nextAttemptAt ? ` (next try ${formatDateTime(cloud.nextAttemptAt)})` : ''}</dd></div>
+          {quota && <div><dt>Drive storage</dt><dd>{quota}</dd></div>}
+          {cloud.lastError && <div><dt>Last problem</dt><dd className="text-danger">{formatDateTime(cloud.lastError.at)}: {cloud.lastError.message}</dd></div>}
+        </dl>
+      )}
+      {cloud.state === 'connected' && cloud.progress && (
+        <div className="cloud-progress" role="status" aria-live="polite">
+          <p className="field-hint">Uploading {formatBytes(cloud.progress.sentBytes)} of {formatBytes(cloud.progress.totalBytes)}{percent !== null ? ` (${percent}%)` : ''}</p>
+          <progress max={100} value={percent ?? 0} aria-label="Upload progress" />
+        </div>
+      )}
+
+      {connecting && (
+        <div className="inline-notice is-info" role="status">
+          <p>Your web browser has opened Google's sign-in page. Sign in and allow access, then come back here. Nothing is connected until Google confirms it.</p>
+        </div>
+      )}
+
+      {cloud.state !== 'not-configured' && (
+        <div className="backup-actions">
+          {connecting ? (
+            <button className="button" type="button" onClick={() => void cloudApi.cancelConnect()}>Cancel sign-in</button>
+          ) : cloud.state === 'connected' ? (
+            <>
+              <button className="button" type="button" disabled={busy || !keyReady} onClick={() => void run('upload', () => cloudApi.upload(), 'Backups not yet on Google Drive are being uploaded in the background.')}>
+                <CloudUpload size={16} strokeWidth={1.75} aria-hidden="true" />Upload now
+              </button>
+              {cloud.failed > 0 && <button className="button" type="button" disabled={busy} onClick={() => void run('retry', () => cloudApi.retry(), 'Failed uploads are being tried again.')}><RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />Retry failed uploads</button>}
+              <button className="button button-quiet" type="button" disabled={busy} onClick={() => setConfirmDisconnect(true)}>Disconnect</button>
+            </>
+          ) : (
+            <>
+              <button className="button button-primary" type="button" disabled={busy} onClick={() => void connect()}>
+                <Cloud size={16} strokeWidth={1.75} aria-hidden="true" />{cloud.state === 'reconnect-needed' ? 'Connect again' : 'Connect Google Drive'}
+              </button>
+              {cloud.state === 'reconnect-needed' && <button className="button button-quiet" type="button" disabled={busy} onClick={() => setConfirmDisconnect(true)}>Disconnect</button>}
+            </>
+          )}
+        </div>
+      )}
+
+      <ConfirmationDialog
+        open={confirmDisconnect}
+        title="Disconnect Google Drive?"
+        confirmLabel="Disconnect"
+        onCancel={() => setConfirmDisconnect(false)}
+        onConfirm={() => { setConfirmDisconnect(false); void run('disconnect', () => cloudApi.disconnect(), 'Google Drive disconnected.'); }}
+      >
+        <p>New backups will no longer be copied to Google Drive. Backups already in Google Drive are <strong>not</strong> deleted and can still be restored after connecting again. Local and USB backups continue as before.</p>
+      </ConfirmationDialog>
+    </SettingsCard>
+  );
+}
+
 /* ---------- Backup list and history ---------- */
 
-function BackupList({ backups, history, busy, act }: { backups: BackupSummaryDto[]; history: BackupHistoryDto[]; busy: boolean; act: Act }) {
+function BackupList({ backups, history, busy, act, showCloud }: { backups: BackupSummaryDto[]; history: BackupHistoryDto[]; busy: boolean; act: Act; showCloud: boolean }) {
   const [showHistory, setShowHistory] = useState(false);
   return (
     <SettingsCard title="Backups on this computer" aside={<History size={18} aria-hidden="true" className="settings-card-icon" />}>
@@ -260,7 +382,7 @@ function BackupList({ backups, history, busy, act }: { backups: BackupSummaryDto
       ) : (
         <div className="table-scroll">
           <table className="stock-table backup-table">
-            <thead><tr><th scope="col">Made</th><th scope="col">Kind</th><th scope="col" className="is-end">Size</th><th scope="col">Check</th><th scope="col">USB</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
+            <thead><tr><th scope="col">Made</th><th scope="col">Kind</th><th scope="col" className="is-end">Size</th><th scope="col">Check</th><th scope="col">USB</th>{showCloud && <th scope="col">Google Drive</th>}<th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
             <tbody>
               {backups.slice(0, 40).map((backup) => {
                 const check = VERIFICATION_LABELS[backup.verification.level];
@@ -272,6 +394,7 @@ function BackupList({ backups, history, busy, act }: { backups: BackupSummaryDto
                     <td className="is-end num">{formatBytes(backup.size)}</td>
                     <td><span title={backup.verification.message ?? check.detail}><StatusBadge tone={check.tone}>{check.label}</StatusBadge></span></td>
                     <td><span title={backup.usb.message ?? undefined}><StatusBadge tone={usb.tone}>{usb.label}</StatusBadge></span></td>
+                    {showCloud && <td>{backup.kind === 'pre-restore' ? <span className="field-hint">Stays on this computer</span> : <span title={backup.cloud.message ?? (backup.cloud.uploadedAt ? `Uploaded ${formatDateTime(backup.cloud.uploadedAt)}` : undefined)}><StatusBadge tone={cloudUploadLabel(backup.cloud.status).tone}>{cloudUploadLabel(backup.cloud.status).label}</StatusBadge></span>}</td>}
                     <td className="is-end"><button className="button button-small" type="button" disabled={busy} onClick={() => void act(`verify-${backup.id}`, () => backupApi.verify(backup.id, 'integrity'), 'The backup was checked: checksum, tamper check and contents pass.')}>Verify</button></td>
                   </tr>
                 );
@@ -295,15 +418,17 @@ function BackupList({ backups, history, busy, act }: { backups: BackupSummaryDto
 
 /* ---------- Restore ---------- */
 
+type RestoreSource = { backupId: string } | { handle: string } | { fileId: string };
+
 type RestoreStage =
   | { kind: 'idle' }
-  | { kind: 'password'; source: { backupId: string } | { handle: string }; label: string; error: string | null }
-  | { kind: 'checking' }
+  | { kind: 'password'; source: RestoreSource; label: string; error: string | null }
+  | { kind: 'checking'; fromCloud: boolean }
   | { kind: 'confirm'; preflight: RestorePreflightDto }
   | { kind: 'running'; job: RestoreJobDto }
   | { kind: 'done'; job: RestoreJobDto };
 
-function RestoreCard({ status, backups, onFeedback, onChanged }: { status: BackupStatusDto; backups: BackupSummaryDto[]; onFeedback: (feedback: SectionFeedback | null) => void; onChanged: () => Promise<void> }) {
+function RestoreCard({ status, backups, cloud, onFeedback, onChanged }: { status: BackupStatusDto; backups: BackupSummaryDto[]; cloud: CloudStatusDto | null; onFeedback: (feedback: SectionFeedback | null) => void; onChanged: () => Promise<void> }) {
   const { signOut } = useAuth();
   const [stage, setStage] = useState<RestoreStage>({ kind: 'idle' });
   const [selected, setSelected] = useState('');
@@ -311,11 +436,24 @@ function RestoreCard({ status, backups, onFeedback, onChanged }: { status: Backu
   const [typed, setTyped] = useState('');
   const passwordRef = useRef<HTMLInputElement>(null);
   const usable = backups.filter((backup) => backup.verification.level !== 'failed');
+  const [cloudBackups, setCloudBackups] = useState<CloudBackupDto[] | null>(null);
+  const [cloudSelected, setCloudSelected] = useState('');
+  const [loadingCloud, setLoadingCloud] = useState(false);
 
-  const check = async (source: { backupId: string } | { handle: string }, label: string, password?: string) => {
-    setStage({ kind: 'checking' });
+  const loadCloud = async () => {
+    setLoadingCloud(true);
+    const result = await cloudApi.list();
+    setLoadingCloud(false);
+    if (!result.ok) { onFeedback({ tone: 'error', message: `The Google Drive backups could not be listed. ${result.failure.message}` }); return; }
+    setCloudBackups(result.data);
+  };
+
+  const check = async (source: RestoreSource, label: string, password?: string) => {
+    const fromCloud = 'fileId' in source;
+    setStage({ kind: 'checking', fromCloud });
     onFeedback(null);
-    const result = await backupApi.preflight(source, password);
+    // A Drive backup is downloaded to this computer first, then given exactly the same checks as a local one.
+    const result = fromCloud ? await cloudApi.preflight(source.fileId, password) : await backupApi.preflight(source, password);
     if (passwordRef.current) passwordRef.current.value = '';
     if (result.ok) { setStage({ kind: 'confirm', preflight: result.data as RestorePreflightDto }); return; }
     if (result.failure.code === 'BACKUP_PASSWORD_REQUIRED' || result.failure.code === 'BACKUP_WRONG_PASSWORD') {
@@ -366,7 +504,23 @@ function RestoreCard({ status, backups, onFeedback, onChanged }: { status: Backu
         <button className="button" type="button" disabled={disabled || !selected} onClick={() => void check({ backupId: selected }, 'the selected backup')}>Check and restore…</button>
         <button className="button" type="button" disabled={disabled} onClick={() => void chooseFile()}><FileUp size={16} strokeWidth={1.75} aria-hidden="true" />From USB or a file…</button>
       </div>
-      {stage.kind === 'checking' && <p className="field-hint" role="status">Checking the backup: format, edition, checksum, tamper check and database version…</p>}
+      {cloud?.state === 'connected' && (
+        cloudBackups === null ? (
+          <div className="restore-row">
+            <button className="button" type="button" disabled={disabled || loadingCloud} onClick={() => void loadCloud()}><CloudDownload size={16} strokeWidth={1.75} aria-hidden="true" />{loadingCloud ? 'Listing Google Drive backups…' : 'From Google Drive…'}</button>
+          </div>
+        ) : (
+          <div className="restore-row">
+            <select className="input select" value={cloudSelected} onChange={(event) => setCloudSelected(event.target.value)} aria-label="Google Drive backup to restore" disabled={disabled || cloudBackups.length === 0}>
+              <option value="">{cloudBackups.length === 0 ? 'No backups in Google Drive yet' : 'Choose a backup in Google Drive'}</option>
+              {cloudBackups.map((item) => <option key={item.fileId} value={item.fileId}>{item.createdAt ? formatDateTime(item.createdAt) : item.name}{item.size !== null ? ` · ${formatBytes(item.size)}` : ''}</option>)}
+            </select>
+            <button className="button" type="button" disabled={disabled || !cloudSelected} onClick={() => void check({ fileId: cloudSelected }, 'the Google Drive backup')}>Download, check and restore…</button>
+            <button className="button button-quiet" type="button" disabled={disabled || loadingCloud} onClick={() => void loadCloud()}><RefreshCw size={15} aria-hidden="true" /><span className="visually-hidden">Refresh the Google Drive list</span></button>
+          </div>
+        )
+      )}
+      {stage.kind === 'checking' && <p className="field-hint" role="status">{stage.fromCloud ? 'Downloading the backup from Google Drive, then checking it' : 'Checking the backup'}: format, edition, checksum, tamper check and database version…</p>}
       {(stage.kind === 'running' || stage.kind === 'done') && <RestoreProgress job={stage.job} />}
       {stage.kind === 'done' && (
         <div className="backup-actions">

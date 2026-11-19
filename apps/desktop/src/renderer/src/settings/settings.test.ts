@@ -36,7 +36,7 @@ describe('defaults', () => {
   it('start as the requirements ask', () => {
     expect(DEFAULT_SETTINGS.business.name).toBe('MedStock Drug Store');
     expect(LOCALE).toEqual({ currency: 'Ghana Cedi (GH₵)', currencyCode: 'GHS', country: 'Ghana', timeZone: 'Africa/Accra' });
-    expect(DEFAULT_SETTINGS.inventory.expiryWarningDays).toEqual({ first: 30, second: 60, third: 90 });
+    expect(DEFAULT_SETTINGS.inventory.expiryWarningDays).toEqual({ critical: 7, first: 30, second: 60, third: 90 });
     expect(DEFAULT_SETTINGS.sales.defaultPaymentMethod).toBe('Cash');
     expect(DEFAULT_SETTINGS.receipt.paperWidth).toBe('80mm');
   });
@@ -122,31 +122,33 @@ describe('receipts', () => {
 });
 
 describe('inventory preferences', () => {
-  it('need three whole-number windows, each longer than the one before', () => {
-    const check = (first: number, second: number, third: number) => validateInventory({ ...DEFAULT_SETTINGS.inventory, expiryWarningDays: { first, second, third } });
+  it('need four whole-number windows, each longer than the one before', () => {
+    const check = (first: number, second: number, third: number, critical = 7) => validateInventory({ ...DEFAULT_SETTINGS.inventory, expiryWarningDays: { critical, first, second, third } });
     expect(check(30, 60, 90)).toEqual({});
     expect(check(14, 45, 120)).toEqual({});
     expect(check(30, 30, 90).second).toBeDefined();
     expect(check(30, 60, 45).third).toBeDefined();
     expect(check(0, 60, 90).first).toBeDefined();
     expect(check(Number.NaN, 60, 90).first).toBeDefined();
+    expect(check(30, 60, 90, 30).first).toBeDefined();
+    expect(check(30, 60, 90, 0).critical).toBeDefined();
     expect(validateInventory({ ...DEFAULT_SETTINGS.inventory, defaultReorderLevel: -1 }).defaultReorderLevel).toBeDefined();
   });
 
   it('move expiry alerts, statuses and reports when the windows change', () => {
     const batch = data.batches.find((item) => item.batchNumber === 'AMX-24B11')!; // 42 days left
     expect([alertBand(42), expiryStatus(batch, now), batchStatus(batch, now)]).toEqual(['within-60', 'expiring-soon', 'approaching']);
-    setExpiryWindows({ first: 45, second: 60, third: 90 });
+    setExpiryWindows({ critical: 1, first: 45, second: 60, third: 90 });
     expect([alertBand(42), batchStatus(batch, now)]).toEqual(['within-30', 'expires-soon']);
     expect(expiryAlertBands()[1]!.title).toBe('Expiring within 45 days');
-    setExpiryWindows({ first: 7, second: 14, third: 30 });
+    setExpiryWindows({ critical: 1, first: 7, second: 14, third: 30 });
     expect([alertBand(42), expiryStatus(batch, now)]).toEqual([null, 'active']);
     expect(expiryReport(data.products, data.batches, now).some((row) => row.batchNumber === 'AMX-24B11')).toBe(false);
   });
 
   it('never make expired stock sellable, whatever the windows', () => {
     const expired = data.batches.find((item) => item.batchNumber === 'MVT-24E02')!;
-    for (const windows of [{ first: 1, second: 2, third: 3 }, { first: 300, second: 500, third: 730 }]) {
+    for (const windows of [{ critical: 1, first: 1, second: 2, third: 3 }, { critical: 1, first: 300, second: 500, third: 730 }]) {
       setExpiryWindows(windows);
       expect(expiryStatus(expired, now)).toBe('expired');
       expect(alertBand(-6)).toBe('expired');
@@ -158,7 +160,7 @@ describe('inventory preferences', () => {
 
   it('do not change any stock when they change', () => {
     const before = JSON.stringify(data.batches);
-    setExpiryWindows({ first: 10, second: 20, third: 30 });
+    setExpiryWindows({ critical: 1, first: 10, second: 20, third: 30 });
     expect(JSON.stringify(data.batches)).toBe(before);
   });
 });
@@ -194,5 +196,26 @@ describe('password change form', () => {
     expect(passwordStrength('abcdefghij').label).toBe('Weak');
     expect(passwordStrength('Abcdefghij1').label).toBe('Fair');
     expect(passwordStrength('Abcdefghij1!').label).toBe('Strong');
+  });
+});
+
+describe('receipt printing after a sale', () => {
+  it('opens the print dialog automatically by default', () => {
+    expect(DEFAULT_SETTINGS.sales.printPreference).toBe('auto');
+  });
+
+  it('moves records saved before the new default to automatic printing once', () => {
+    expect(restoreSettings({ sales: { defaultPaymentMethod: 'Cash', confirmBeforeComplete: true, printPreference: 'preview' } }).sales.printPreference).toBe('auto');
+  });
+
+  it('keeps an owner’s later choice of preview-only printing', () => {
+    expect(restoreSettings({ revision: 2, sales: { defaultPaymentMethod: 'Cash', confirmBeforeComplete: true, printPreference: 'preview' } }).sales.printPreference).toBe('preview');
+  });
+
+  it('opens the print dialog from the sale-complete screen when set to automatic', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(join(__dirname, '../pages/Pos/components/SaleComplete.tsx'), 'utf8');
+    expect(source).toMatch(/printPreference !== 'auto'\) return undefined;\s*const timer = window\.setTimeout\(printReceipt/);
   });
 });

@@ -20,17 +20,17 @@ export interface ReportDefinition {
 
 /** The five report categories, in the order the owner sees them. */
 export const REPORTS: ReportDefinition[] = [
-  { id: 'sales', title: 'Sales report', tab: 'Sales', icon: ChartColumn, summary: 'Revenue, transactions, units, cost of goods sold and gross profit over time.', filters: ['date', 'method', 'product'] },
-  { id: 'products', title: 'Product performance', tab: 'Products', icon: Trophy, summary: 'Best sellers by quantity and revenue, slow sellers and each product’s share of sales.', filters: ['date', 'method'] },
+  { id: 'sales', title: 'Sales report', tab: 'Sales', icon: ChartColumn, summary: 'Gross and net sales, discounts, amounts collected, cost of goods sold and gross profit over time.', filters: ['date', 'method', 'product'] },
+  { id: 'products', title: 'Product performance', tab: 'Products', icon: Trophy, summary: 'Best sellers by quantity, sales and profit, slow-moving and unsold products, and each product’s share.', filters: ['date', 'method'] },
   { id: 'inventory', title: 'Inventory report', tab: 'Inventory', icon: PackageSearch, summary: 'Stock on hand, its value at batch cost, low and out-of-stock products and stock movements.', filters: ['date', 'product', 'stock'] },
-  { id: 'expiry', title: 'Expiry report', tab: 'Expiry', icon: CalendarClock, summary: 'Expired batches and batches expiring within the warning windows set in Settings (30, 60 and 90 days by default).', filters: ['product', 'expiry'] },
+  { id: 'expiry', title: 'Expiry report', tab: 'Expiry', icon: CalendarClock, summary: 'Expired batches and batches expiring within the warning periods set in Settings (7, 30, 60 and 90 days by default).', filters: ['product', 'expiry'] },
   { id: 'payments', title: 'Payment report', tab: 'Payments', icon: Wallet, summary: 'Cash and Mobile Money sales, transactions per method and each method’s share.', filters: ['date'] },
 ];
 
 export const reportById = (id: string | undefined) => REPORTS.find((report) => report.id === id);
 
 /** The ranges the reports offer, in this order. */
-export const REPORT_PRESETS: DatePreset[] = ['today', 'yesterday', 'last7', 'last30', 'thisMonth', 'custom'];
+export const REPORT_PRESETS: DatePreset[] = ['today', 'yesterday', 'last7', 'last30', 'thisMonth', 'lastMonth', 'thisYear', 'custom'];
 export const DEFAULT_REPORT_PRESET: DatePreset = 'last30';
 
 const STOCK_FILTERS: StockStatus[] = ['in-stock', 'low-stock', 'out-of-stock'];

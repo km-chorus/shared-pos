@@ -29,16 +29,19 @@ export function useSectionDraft<S extends SettingsSection>(section: S, label: st
     setFeedback(null);
   };
 
-  const save = () => {
+  /** Saves the section to the database; returns whether it worked. */
+  const save = async (): Promise<boolean> => {
     setAttempted(true);
-    const result = saveSection(section, draft);
+    const result = await saveSection(section, draft);
     if (result.ok) {
       setAttempted(false);
       setFeedback({ tone: 'success', message: `${label} saved.` });
+      return true;
     } else {
       setFeedback({ tone: 'error', message: result.message });
       const first = Object.keys(result.errors)[0];
       if (first) window.requestAnimationFrame(() => document.getElementById(`setting-${first}`)?.focus());
+      return false;
     }
   };
 

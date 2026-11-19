@@ -20,6 +20,8 @@ const receiptLine = z
     productId: uuid('product'),
     quantity,
     unitCost: money('Unit cost'),
+    /** Optional batch-specific selling price (blank: the product's price applies). */
+    sellingPrice: z.union([money('Selling price').refine((value) => Number(value) > 0, 'Selling price must be more than GH₵0.00.'), z.literal('')]).nullish().transform((value) => (value ? value : null)),
     batchNumber: z.string().trim().max(30, 'Keep the batch number under 30 characters.').nullish().transform((value) => (value ? value.toUpperCase() : null)),
     manufactureDate: optionalDate('Manufacture date'),
     expiryDate: optionalDate('Expiry date'),

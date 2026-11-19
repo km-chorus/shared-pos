@@ -56,6 +56,8 @@ export function summarizeStock(product: Product, batches: ProductBatch[], now: D
       expiredQuantity += batch.quantity;
       continue;
     }
+    // Quarantined and recalled stock is held, not sellable: the same rule as the service.
+    if (batch.status === 'quarantined' || batch.status === 'recalled') continue;
     available += batch.quantity;
     value += batch.quantity * batch.unitCost;
     activeBatches += 1;

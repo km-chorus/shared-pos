@@ -24,7 +24,7 @@ export function InventorySection({ onDirtyChange }: { onDirtyChange: (dirty: boo
       description="When stock and expiry warnings appear, and the starting values for new products. Existing stock, batches and history are never changed by these settings."
       feedback={feedback}
       onDismissFeedback={() => setFeedback(null)}
-      actions={{ dirty, onSave: save, onCancel: cancel }}
+      actions={{ dirty, onSave: () => void save(), onCancel: cancel }}
     >
       <div className="settings-rule">
         <ShieldCheck size={18} aria-hidden="true" />
@@ -32,8 +32,11 @@ export function InventorySection({ onDirtyChange }: { onDirtyChange: (dirty: boo
       </div>
 
       <SettingsCard title="Expiry warnings">
-        <p className="field-hint settings-card-intro">Batches are flagged in three steps before they expire. Used by the Dashboard, Batch and expiry, Stock management and the Expiry report.</p>
-        <div className="settings-grid is-thirds">
+        <p className="field-hint settings-card-intro">Batches are flagged in four steps before they expire. Used by the Dashboard, Batch and expiry, Stock management and the Expiry report.</p>
+        <div className="settings-grid">
+          <Field id="setting-critical" label="Final warning (days)" error={errors.critical} hint="Sell or remove now.">
+            <TextInput id="setting-critical" className="num" inputMode="numeric" invalid={Boolean(errors.critical)} value={shown(days.critical)} onChange={(event) => setDays({ critical: toNumber(event.target.value) })} />
+          </Field>
           <Field id="setting-first" label="Urgent warning (days)" error={errors.first} hint="Shown in red. Also the short-expiry warning when receiving stock.">
             <TextInput id="setting-first" className="num" inputMode="numeric" invalid={Boolean(errors.first)} value={shown(days.first)} onChange={(event) => setDays({ first: toNumber(event.target.value) })} />
           </Field>

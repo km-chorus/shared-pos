@@ -151,6 +151,14 @@ export interface ProductBatch {
   receivedAt: string;
   /** The receipt that created the batch. */
   receiptId: string;
+  /** Set by the owner: quarantined and recalled batches are never sold. Missing means active. */
+  status?: 'active' | 'quarantined' | 'recalled';
+  /** Batch-specific selling price; null or missing means the product's price. */
+  sellingPrice?: number | null;
+  supplierName?: string | null;
+  initialQuantity?: number;
+  /** Sent back with edits so a stale screen can't overwrite newer data. */
+  version?: number;
 }
 
 /** Changes to the product record itself. Stock changes are StockMovements. */

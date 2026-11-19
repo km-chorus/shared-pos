@@ -16,15 +16,29 @@ function readHidden(): boolean {
 }
 
 interface SalesTodayCardProps {
+  /** While the figures load, amounts show a dash rather than a misleading zero. */
+  loading?: boolean;
+  /** Net sales today (what customers paid for). */
   todayRevenue: number;
   todayTransactions: number;
+  /** Net sales less the cost of the batches sold today. */
+  todayProfit: number;
+  yesterdayRevenue: number;
+  week: { revenue: number; previous: number };
+  month: { label: string; revenue: number; previous: number; profit: number };
+  /** Completed sales not fully paid (0 while every sale is paid in full). */
+  outstanding: number;
   /** Today's completed sales by method: Cash and Mobile Money are the only ones accepted. */
   todayByMethod: { cash: number; momo: number };
-  monthLabel: string;
-  monthRevenue: number;
-  monthTransactions: number;
   lastSale: SaleRecord | undefined;
   asOf: Date;
+}
+
+/** "+12% vs yesterday": the change on the earlier period, or nothing to compare with. */
+function versus(now: number, before: number, what: string): string {
+  if (before === 0) return now === 0 ? '' : 'nothing ' + what;
+  const percent = Math.round(((now - before) / before) * 1000) / 10;
+  return '' + (percent >= 0 ? '+' : '') + percent.toFixed(1) + '% vs ' + what;
 }
 
 const timeFormatter = new Intl.DateTimeFormat('en-GH', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -84,16 +98,28 @@ export function SalesTodayCard(props: SalesTodayCardProps) {
           <span className="sep" aria-hidden="true">·</span>
           Mobile Money <span className="num">{hidden ? '••••' : formatGhc(props.todayByMethod.momo)}</span>
         </p>
+        <p className="sales-caption sales-compare">
+          Gross profit <span className="num">{hidden ? '••••' : formatGhc(props.todayProfit)}</span>
+          {!hidden && versus(props.todayRevenue, props.yesterdayRevenue, 'yesterday') && <><span className="sep" aria-hidden="true">·</span>Sales {versus(props.todayRevenue, props.yesterdayRevenue, 'yesterday')}</>}
+          {!hidden && props.outstanding > 0 && <><span className="sep" aria-hidden="true">·</span><span className="text-danger">Outstanding <span className="num">{formatGhc(props.outstanding)}</span></span></>}
+        </p>
       </div>
 
       <dl className="sales-facts">
         <div>
-          <dt>Revenue in {props.monthLabel}</dt>
-          <dd className="num">{formatGhc(props.monthRevenue)}</dd>
+          <dt>This week</dt>
+          <dd className="num">{props.loading ? '—' : formatGhc(props.week.revenue)}</dd>
+          <dd className="fact-compare">{props.loading ? '' : versus(props.week.revenue, props.week.previous, 'last week') || 'No sales yet'}</dd>
         </div>
         <div>
-          <dt>Transactions in {props.monthLabel}</dt>
-          <dd className="num">{props.monthTransactions}</dd>
+          <dt>Sales in {props.month.label}</dt>
+          <dd className="num">{props.loading ? '—' : formatGhc(props.month.revenue)}</dd>
+          <dd className="fact-compare">{props.loading ? '' : versus(props.month.revenue, props.month.previous, 'last month') || 'No sales yet'}</dd>
+        </div>
+        <div>
+          <dt>Gross profit in {props.month.label}</dt>
+          <dd className="num">{props.loading ? '—' : formatGhc(props.month.profit)}</dd>
+          <dd className="fact-compare">Net sales − cost of batches sold</dd>
         </div>
         <div>
           <dt>Last sale</dt>
