@@ -4,7 +4,7 @@ import type { PrismaClient } from '@pos/database';
 import { AppError, validationError } from '../../http/errors.js';
 import { recordAudit } from '../audit/audit.js';
 import * as repository from './product.repository.js';
-import { editableProductFields, productInputSchema, type ProductInput, type ProductListQuery } from './product.schemas.js';
+import { editableProductFields, productInputSchema, type ProductImageBody, type ProductInput, type ProductListQuery } from './product.schemas.js';
 
 /**
  * Product rules. The edition comes from this installation's configuration, never from a request, so a
@@ -126,6 +126,39 @@ export class ProductService {
     await this.audit(db, actor, status === 'active' ? 'product.activate' : 'product.deactivate', id, { sku: existing.sku });
     this.options.logger.info({ requestId: actor.requestId, productId: id, status }, 'Product status changed');
     return repository.toProductDto(updated);
+  }
+
+  /** Sets or replaces the product's photo (the files are already stored by Electron main). Audited. */
+  async setImage(id: string, image: ProductImageBody, actor: Actor): Promise<ProductDto> {
+    const db = await this.options.database();
+    const existing = await repository.findProduct(db, id);
+    if (!existing) throw productNotFound();
+    const updated = await db.product.update({
+      where: { id },
+      data: { imageFileName: image.fileName, imageThumbFileName: image.thumbFileName, imageSha256: image.sha256, imageMimeType: image.mimeType, imageWidth: image.width, imageHeight: image.height, imageBytes: image.bytes, imageUpdatedAt: new Date() },
+    });
+    await this.audit(db, actor, 'product.image.set', id, { sku: existing.sku, bytes: String(image.bytes) });
+    return repository.toProductDto(updated);
+  }
+
+  /** Removes the photo from the product (the file stays until no product uses it; see the clean-up in main). */
+  async removeImage(id: string, actor: Actor): Promise<ProductDto> {
+    const db = await this.options.database();
+    const existing = await repository.findProduct(db, id);
+    if (!existing) throw productNotFound();
+    if (!existing.imageFileName) return repository.toProductDto(existing);
+    const updated = await db.product.update({
+      where: { id },
+      data: { imageFileName: null, imageThumbFileName: null, imageSha256: null, imageMimeType: null, imageWidth: null, imageHeight: null, imageBytes: null, imageUpdatedAt: null },
+    });
+    await this.audit(db, actor, 'product.image.remove', id, { sku: existing.sku });
+    return repository.toProductDto(updated);
+  }
+
+  /** Every photo file name in use, so Electron main can remove files no product uses any more. */
+  async imageFilesInUse(): Promise<string[]> {
+    const rows = await (await this.options.database()).product.findMany({ where: { imageFileName: { not: null } }, select: { imageFileName: true, imageThumbFileName: true } });
+    return rows.flatMap((row) => [row.imageFileName, row.imageThumbFileName]).filter((name): name is string => Boolean(name));
   }
 
   /** Active products matching a short search, for the point of sale. Inactive products are never offered. */

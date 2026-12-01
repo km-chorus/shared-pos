@@ -36,6 +36,10 @@ if (!process.env.DATABASE_URL && !offline) {
 }
 
 // generate/validate/format never connect, but Prisma still requires the variable to exist.
-const env = !process.env.DATABASE_URL && offline ? { ...process.env, DATABASE_URL: 'mysql://offline@127.0.0.1:3306/offline' } : process.env;
-const result = spawnSync('npx', ['prisma', ...args, '--schema', resolve(here, '../prisma/schema.prisma')], { stdio: 'inherit', shell: true, env });
+const env = { ...process.env };
+if (!env.DATABASE_URL && offline) env.DATABASE_URL = 'file:./offline.db';
+// The archived MySQL schema reads MYSQL_SOURCE_URL; generating its client never connects either.
+if (!env.MYSQL_SOURCE_URL && offline) env.MYSQL_SOURCE_URL = 'mysql://offline@127.0.0.1:3306/offline';
+const schema = args.includes('--schema') ? [] : ['--schema', resolve(here, '../prisma/schema.prisma')];
+const result = spawnSync('npx', ['prisma', ...args, ...schema], { stdio: 'inherit', shell: true, env });
 process.exit(result.status ?? 1);

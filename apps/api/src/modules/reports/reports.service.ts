@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@pos/database';
+import { sqlDay } from '../../database/sql.js';
 import type {
   DashboardFigureDto, DashboardSummaryDto, ExpiryReportDto, FinancialReportDto, InventoryReportDto, MovementReportDto, PaymentsReportDto, ProductPerformanceDto,
   ProductSalesDto, ReportPreset, ReportRangeDto, SaleTransactionsDto, SalesFiguresDto, SalesOverviewDto, SalesReportDto,
@@ -137,7 +138,7 @@ export class ReportsService {
       repository.paymentsByMethod(db, filterFor('today')),
       db.$queryRaw<Array<{ outstanding: unknown }>>`
         SELECT (SELECT COALESCE(SUM(s.totalAmount), 0) FROM sales s WHERE s.status = 'COMPLETED')
-          - (SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN sales s2 ON s2.id = p.saleId WHERE s2.status = 'COMPLETED' AND p.status = 'CONFIRMED') AS outstanding`,
+          - CAST((SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN sales s2 ON s2.id = p.saleId WHERE s2.status = 'COMPLETED' AND p.status = 'CONFIRMED') AS REAL) AS outstanding`,
       db.sale.findFirst({ where: { status: 'COMPLETED' }, orderBy: [{ soldAt: 'desc' }, { receiptNumber: 'desc' }], select: { id: true, receiptNumber: true, soldAt: true, totalAmount: true } }),
       repository.inventoryReport(db, context.today, { page: 1, pageSize: 1 }),
       db.product.count({ where: { status: 'ACTIVE' } }),
@@ -148,7 +149,7 @@ export class ReportsService {
         include: { product: { select: { name: true } } }, orderBy: [{ expiryDate: 'asc' }, { id: 'asc' }], take: 8,
       }),
       db.$queryRaw<Array<{ total: unknown }>>`SELECT COUNT(DISTINCT b.productId) AS total FROM product_batches b
-        WHERE b.quantityRemaining > 0 AND b.expiryDate >= ${context.today} AND b.expiryDate <= ${addDays(context.today, horizon)}`,
+        WHERE b.quantityRemaining > 0 AND b.expiryDate >= ${sqlDay(context.today)} AND b.expiryDate <= ${sqlDay(addDays(context.today, horizon))}`,
     ]);
     const short = (value: SalesFiguresDto): DashboardFigureDto => ({ netSales: value.netSales, transactions: value.transactions, grossProfit: value.grossProfit, units: value.units });
     const sales = Object.fromEntries(presets.map(([key], index) => [key, short(figures[index]!)])) as DashboardSummaryDto['sales'];

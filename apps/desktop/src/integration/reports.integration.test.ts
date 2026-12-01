@@ -10,11 +10,11 @@ import { transactionRowColumns } from '../renderer/src/pages/Reports/utils/serve
 import { EMPTY_PRODUCT_FORM, type ProductFormValues } from '../renderer/src/pages/Products/utils/productValidation.js';
 import { desktop, usable } from './harness.js';
 
-/** Reports along the whole desktop path except Electron itself: report page filters, bridge, API, MySQL. */
+/** Reports along the whole desktop path except Electron itself: report page filters, bridge, API, SQLite. */
 const today = new Date().toISOString().slice(0, 10);
 const query = { preset: 'today' as const, from: '', to: '', method: 'all' as const, productId: 'all', stock: 'all' as const, expiry: 'all' as const };
 
-describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store reports: renderer → bridge → API → MySQL', () => {
+describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store reports: renderer → bridge → API → SQLite', () => {
   let app: Awaited<ReturnType<typeof desktop>>;
   beforeAll(async () => { app = await desktop(process.env.TEST_DATABASE_URL!, 'drug_store', 4389); });
   afterAll(async () => { await app.close(); });

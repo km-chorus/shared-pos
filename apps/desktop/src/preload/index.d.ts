@@ -1,4 +1,4 @@
-import type { AdjustResult, ApiFailure, AuthState, DashboardSummaryDto, ExpiryReportDto as ReportExpiryDto, FinancialReportDto, InventoryReportDto, MovementReportDto, PaymentsReportDto, ProductPerformanceDto, ProductSalesDto, ProductSalesRowDto, SaleTransactionsDto, SalesOverviewDto, SalesReportDto, ReportRangeDto, CompleteSaleResult, SaleDto, SaleListResult, BatchDetailsResult, BatchListResult, BatchMovementsResult, BatchSettingsDto, BatchSummaryDto, ExpiryReportDto, FefoPlanDto, ProductBatchesDto, BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto, BatchDto, InventoryOverview, MovementDto, OwnerProfile, PageMeta, ProductDto, ProductListParams, ProductListResult, ProductStockDto, ReceiveResult, RuntimeStatus, ShopSettingsDto } from '@pos/shared-types';
+import type { AdjustResult, ApiFailure, AuthState, ChosenPhoto, DashboardSummaryDto, ExpiryReportDto as ReportExpiryDto, FinancialReportDto, InventoryReportDto, MovementReportDto, PaymentsReportDto, ProductPerformanceDto, ProductSalesDto, ProductSalesRowDto, SaleTransactionsDto, SalesOverviewDto, SalesReportDto, ReportRangeDto, CompleteSaleResult, SaleDto, SaleListResult, BatchDetailsResult, BatchListResult, BatchMovementsResult, BatchSettingsDto, BatchSummaryDto, ExpiryReportDto, FefoPlanDto, ProductBatchesDto, BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto, BatchDto, InventoryOverview, MovementDto, OwnerProfile, PageMeta, ProductDto, ProductListParams, ProductListResult, ProductStockDto, ReceiveResult, RuntimeStatus, ShopSettingsDto } from '@pos/shared-types';
 
 type BridgeResult<T> = { success: true; message: string; data: T } | ApiFailure;
 type SignedIn = { owner: OwnerProfile; expiresAt: string };
@@ -28,6 +28,10 @@ declare global {
         create(input: ProductBody): Promise<BridgeResult<ProductDto>>;
         update(id: string, changes: ProductBody): Promise<BridgeResult<ProductDto>>;
         setStatus(id: string, status: 'active' | 'inactive'): Promise<BridgeResult<ProductDto>>;
+        /** Supermarket edition only: a native picker; returns a one-time token and preview address, never a path. */
+        chooseImage(): Promise<BridgeResult<ChosenPhoto>>;
+        setImage(id: string, token: string): Promise<BridgeResult<ProductDto>>;
+        removeImage(id: string): Promise<BridgeResult<ProductDto>>;
       };
       /** Stock in this installation's database. Only receive and adjust change it. */
       inventory: {

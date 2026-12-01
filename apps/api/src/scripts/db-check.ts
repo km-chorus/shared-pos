@@ -1,11 +1,12 @@
-import { createDatabaseClient } from '@pos/database';
+import { existsSync, statSync } from 'node:fs';
+import { createDatabaseClient, sqliteFilePath } from '@pos/database';
 import { loadConfig } from '../config/environment.js';
 import { EDITION_TO_DB } from '../database/edition-guard.js';
 
 /**
- * `npm run db:check`: can this installation use its database? Reports the MySQL version, the applied
- * migrations and which edition owns the database. Read-only: it never claims, migrates or changes data.
- * It never prints the connection URL or credentials, only the host and database name.
+ * `npm run db:check`: can this installation use its database? Reports the database file, SQLite's version and
+ * journal mode, the applied migrations and which edition owns the database. Read-only: it never creates the
+ * file, claims, migrates or changes data.
  */
 async function main(): Promise<number> {
   const config = loadConfig(process.env);
@@ -15,22 +16,28 @@ async function main(): Promise<number> {
     out('Database: not configured. Set DATABASE_URL in .env (see .env.example).');
     return 1;
   }
-  const target = new URL(config.DATABASE_URL);
-  out(`Database: ${decodeURIComponent(target.pathname.slice(1))} on ${target.hostname}:${target.port || '3306'}`);
+  const file = sqliteFilePath(config.DATABASE_URL);
+  out(`Database: ${file}`);
+  if (!existsSync(file)) {
+    out('Schema:   the database file does not exist yet. Run: npm run db:migrate:deploy (or start the app, which creates it).');
+    return 1;
+  }
+  out(`Size:     ${(statSync(file).size / 1024).toFixed(0)} KB`);
 
   const prisma = createDatabaseClient(config.DATABASE_URL);
   try {
-    const [version] = await prisma.$queryRaw<{ version: string }[]>`SELECT VERSION() AS version`;
-    out(`MySQL:    ${version?.version ?? 'unknown'}`);
-    if (!version?.version.startsWith('8.')) out('Warning:  MySQL 8.x is required.');
+    const [version] = await prisma.$queryRaw<{ version: string }[]>`SELECT sqlite_version() AS version`;
+    const [journal] = await prisma.$queryRawUnsafe<{ journal_mode: string }[]>('PRAGMA journal_mode');
+    out(`SQLite:   ${version?.version ?? 'unknown'} (journal: ${journal?.journal_mode ?? 'unknown'})`);
+    if (journal?.journal_mode !== 'wal') out('Warning:  the database is not in WAL mode; the app sets it when it starts.');
 
     const migrationTable = await prisma.$queryRaw<{ count: bigint }[]>`
-      SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '_prisma_migrations'`;
+      SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'`;
     if (Number(migrationTable[0]?.count ?? 0) === 0) {
       out('Schema:   not migrated. Run: npm run db:migrate:deploy');
       return 1;
     }
-    const migrations = await prisma.$queryRaw<{ migration_name: string; finished_at: Date | null; rolled_back_at: Date | null }[]>`
+    const migrations = await prisma.$queryRaw<{ migration_name: string; finished_at: unknown; rolled_back_at: unknown }[]>`
       SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations ORDER BY started_at`;
     for (const migration of migrations) {
       const state = migration.rolled_back_at ? 'rolled back' : migration.finished_at ? 'applied' : 'FAILED / in progress';
@@ -54,7 +61,7 @@ async function main(): Promise<number> {
     return 0;
   } catch (error) {
     const code = (error as { errorCode?: string; code?: string }).errorCode ?? (error as { code?: string }).code;
-    out(`Result:   cannot use the database${code ? ` (${code})` : ''}. Check that MySQL is running and the user, password and database name in .env are right.`);
+    out(`Result:   cannot use the database${code ? ` (${code})` : ''}. Check DATABASE_URL in .env and that no other program has the file locked.`);
     return 1;
   } finally {
     await prisma.$disconnect();

@@ -28,6 +28,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const isDrugStore = edition.id === 'drug-store';
+const isAgro = edition.id === 'agro-chemicals';
 
 /**
  * One batch, as the batch service reports it for the business date: expiry status, days remaining, its
@@ -152,7 +153,7 @@ export function BatchDetailsPage() {
                 <span className="fact-sub">{batch.sellingPrice ? 'Price for this batch' : 'Product price'}</span>
               </Fact>
             )}
-            {!isDrugStore && <Fact label="Packaging unit">{packagingText(batch)}</Fact>}
+            {isAgro && <Fact label="Packaging unit">{packagingText(batch)}</Fact>}
             <Fact label="Manufacturing date">{batch.manufactureDate ? <span className="num">{formatCalendarDate(batch.manufactureDate)}</span> : null}</Fact>
             <Fact label="Expiry date">
               {batch.expiryDate ? (
@@ -184,13 +185,13 @@ export function BatchDetailsPage() {
                 {product?.packSize !== undefined && <Fact label="Pack size">{product.packSize}</Fact>}
                 {product && <Fact label="Classification">{PRESCRIPTION_CLASSES[product.prescriptionClass]}</Fact>}
               </>
-            ) : (
+            ) : isAgro ? (
               <>
                 <Fact label="Product type">{batch.product.productType}</Fact>
                 <Fact label="Package size">{product ? packageDescription(product) : packagingText(batch)}</Fact>
                 {product?.agro && <Fact label="Active ingredient">{[product.agro.activeIngredient, product.agro.concentration].filter(Boolean).join(' · ') || null}</Fact>}
               </>
-            )}
+            ) : null}
             <Fact label="Product stock available"><span className="num">{unit(productAvailable)}</span></Fact>
             <Fact label="Selling order (FEFO)">
               {fefoPosition !== null

@@ -4,6 +4,8 @@ import { formatCalendarDate, formatGhc } from '../../../lib/format.js';
 import { unitLabel } from '../../../inventory/stock.js';
 import type { PricedCart, PricedLine } from '../../../inventory/sales.js';
 import { formatPackagingLong } from '../../../inventory/packaging.js';
+import { ProductPhoto } from '../../../components/ui/ProductPhoto.js';
+import { edition } from '../../../edition/edition.js';
 
 interface CartPanelProps {
   cart: PricedCart;
@@ -84,6 +86,7 @@ function CartItem({ line, onSetQuantity, onRemove }: { line: PricedLine; onSetQu
   return (
     <li className={`pos-line${line.issue ? ' has-issue' : ''}`}>
       <div className="pos-line-top">
+        {edition.features.productImages && line.product && <span className="pos-line-photo"><ProductPhoto product={line.product} /></span>}
         <div className="pos-line-name">
           <span className="pos-line-title">{name}</span>
           <span className="pos-line-sub num">

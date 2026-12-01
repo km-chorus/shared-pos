@@ -1,15 +1,15 @@
 import { useId, useState, type ReactNode, type Ref } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { BrandMark } from '../../components/ui/BrandMark.js';
 import { edition } from '../../edition/edition.js';
+import { ChorvexLogo } from '../../components/ui/ChorvexLogo.js';
 
 /** The frame every sign-in screen shares: the edition's brand above one centred card. */
 export function AuthLayout({ title, lead, wide = false, children }: { title: string; lead?: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
     <div className="auth-screen">
       <main className={`auth-panel${wide ? ' is-wide' : ''}`} aria-labelledby="auth-title">
+        <ChorvexLogo className="auth-maker" />
         <div className="auth-brand">
-          <BrandMark className="auth-mark" />
           <span className="auth-brand-copy">
             <span className="auth-brand-name">{edition.appName}</span>
             <span className="auth-brand-edition">{edition.editionLabel} edition</span>

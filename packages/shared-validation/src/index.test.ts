@@ -9,16 +9,17 @@ describe('parseRuntimeEnvironment', () => {
     expect(parseRuntimeEnvironment({ BUSINESS_EDITION: 'agro_chemicals' }).edition).toBe('agro-chemicals');
   });
 
-  it('accepts a MySQL URL that names a database', () => {
-    const config = parseRuntimeEnvironment({ BUSINESS_EDITION: 'drug_store', DATABASE_URL: 'mysql://app:placeholder@127.0.0.1:3306/drug_store_db' });
-    expect(config.DATABASE_URL).toContain('/drug_store_db');
+  it('accepts a SQLite file: URL, relative or absolute', () => {
+    expect(parseRuntimeEnvironment({ BUSINESS_EDITION: 'drug_store', DATABASE_URL: 'file:./data/drug-store.db' }).DATABASE_URL).toBe('file:./data/drug-store.db');
+    expect(parseRuntimeEnvironment({ BUSINESS_EDITION: 'supermarket', DATABASE_URL: 'file:C:/Users/Shop Owner/AppData/Roaming/MartStock/database/supermarket.db' }).DATABASE_URL).toMatch(/supermarket\.db$/);
   });
 
-  it('rejects unsupported editions, non-MySQL URLs and URLs without a database', () => {
+  it('rejects unsupported editions, server addresses (MySQL with the way forward) and a file: URL without a file', () => {
     expect(() => parseRuntimeEnvironment({ BUSINESS_EDITION: 'drug-store' })).toThrow(/BUSINESS_EDITION/);
     expect(() => parseRuntimeEnvironment({ BUSINESS_EDITION: 'unknown' })).toThrow();
-    expect(() => parseRuntimeEnvironment({ BUSINESS_EDITION: 'drug_store', DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/drug_store_db' })).toThrow(/mysql/);
-    expect(() => parseRuntimeEnvironment({ BUSINESS_EDITION: 'drug_store', DATABASE_URL: 'mysql://u:p@127.0.0.1:3306' })).toThrow(/database/);
+    expect(() => parseRuntimeEnvironment({ BUSINESS_EDITION: 'drug_store', DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/drug_store_db' })).toThrow(/file: URL/);
+    expect(() => parseRuntimeEnvironment({ BUSINESS_EDITION: 'drug_store', DATABASE_URL: 'mysql://u:p@127.0.0.1:3306/drug_store_db' })).toThrow(/SQLite file/);
+    expect(() => parseRuntimeEnvironment({ BUSINESS_EDITION: 'drug_store', DATABASE_URL: 'file:' })).toThrow(/database file/);
   });
 
   it('requires a long client secret when one is set', () => {

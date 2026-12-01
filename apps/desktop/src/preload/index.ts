@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AdjustResult, AuthState, DashboardSummaryDto, ExpiryReportDto as ReportExpiryDto, FinancialReportDto, InventoryReportDto, MovementReportDto, PaymentsReportDto, ProductPerformanceDto, ProductSalesDto, ProductSalesRowDto, SaleTransactionsDto, SalesOverviewDto, SalesReportDto, ReportRangeDto, CompleteSaleResult, SaleDto, SaleListResult, BatchDetailsResult, BatchListResult, BatchMovementsResult, BatchSettingsDto, BatchSummaryDto, ExpiryReportDto, FefoPlanDto, ProductBatchesDto, BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto, BatchDto, InventoryOverview, MovementDto, OwnerProfile, PageMeta, ProductDto, ProductListParams, ProductListResult, ProductStockDto, ReceiveResult, RuntimeStatus, ShopSettingsDto } from '@pos/shared-types';
+import type { AdjustResult, AuthState, ChosenPhoto, DashboardSummaryDto, ExpiryReportDto as ReportExpiryDto, FinancialReportDto, InventoryReportDto, MovementReportDto, PaymentsReportDto, ProductPerformanceDto, ProductSalesDto, ProductSalesRowDto, SaleTransactionsDto, SalesOverviewDto, SalesReportDto, ReportRangeDto, CompleteSaleResult, SaleDto, SaleListResult, BatchDetailsResult, BatchListResult, BatchMovementsResult, BatchSettingsDto, BatchSummaryDto, ExpiryReportDto, FefoPlanDto, ProductBatchesDto, BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto, BatchDto, InventoryOverview, MovementDto, OwnerProfile, PageMeta, ProductDto, ProductListParams, ProductListResult, ProductStockDto, ReceiveResult, RuntimeStatus, ShopSettingsDto } from '@pos/shared-types';
 import type { BridgeResult } from '../main/auth-ipc';
 
 /** A product body as the API takes it; plain values only. */
@@ -32,6 +32,10 @@ contextBridge.exposeInMainWorld('pos', {
     create: (input: ProductBody): Promise<BridgeResult<ProductDto>> => ipcRenderer.invoke('products:create', { ...input }),
     update: (id: string, changes: ProductBody): Promise<BridgeResult<ProductDto>> => ipcRenderer.invoke('products:update', String(id), { ...changes }),
     setStatus: (id: string, status: 'active' | 'inactive'): Promise<BridgeResult<ProductDto>> => ipcRenderer.invoke('products:set-status', String(id), status),
+    /** Supermarket edition: opens the native picker; returns a one-time token and preview address, never a path. */
+    chooseImage: (): Promise<BridgeResult<ChosenPhoto>> => ipcRenderer.invoke('products:choose-image'),
+    setImage: (id: string, token: string): Promise<BridgeResult<ProductDto>> => ipcRenderer.invoke('products:set-image', String(id), String(token)),
+    removeImage: (id: string): Promise<BridgeResult<ProductDto>> => ipcRenderer.invoke('products:remove-image', String(id)),
   },
   inventory: {
     overview: (params: QueryParams): Promise<BridgeResult<InventoryOverview>> => ipcRenderer.invoke('inventory:overview', { ...params }),

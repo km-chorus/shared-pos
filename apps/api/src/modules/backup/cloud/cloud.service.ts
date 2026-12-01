@@ -1,9 +1,9 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Logger } from 'pino';
-import type { BusinessEdition, CloudBackupDto, CloudStatusDto, RestorePreflightDto } from '@pos/shared-types';
+import type { BusinessEdition, CloudBackupDto, CloudStatusDto, NetworkStatusDto, RestorePreflightDto } from '@pos/shared-types';
 import { AppError } from '../../../http/errors.js';
 import { sameDigest, sha256File } from '../backup.crypto.js';
 import { writeJsonAtomic, type BackupManifest } from '../backup.store.js';
@@ -15,32 +15,64 @@ import { DriveClient, DriveError, driveEndpoints, TokenManager, type DriveFile }
  * makes or encrypts backups: it uploads the encrypted, verified .posbk files as they are, and downloads one
  * into the existing restore (preflight → safety backup → restore).
  *
- * Offline first: uploads run in the background from a queue saved on disk. A missing connection, an expired
- * token, a full Drive or a restart only delay them; nothing in the shop ever waits for Google.
+ * Offline first: uploads run in the background from a queue saved on disk (cloud.json, one record per backup).
+ * A missing connection, an expired token, a full Drive or a restart only delay them; nothing in the shop ever
+ * waits for Google.
  *
- * Each upload is resumable: the session address and the bytes Google has confirmed are saved after every
- * chunk, so an interrupted upload continues where it stopped, even after the app restarts.
+ * - **Internet and Drive are separate.** The network monitor says whether the internet is reachable; whether
+ *   Google Drive accepts the access and answers is checked on its own (`drive` in the status).
+ * - **When the internet comes back** (the monitor's change event), uploads held back only by the connection are
+ *   due at once, Drive is checked, and the queue runs.
+ * - **Resumable.** The session address and the bytes Google has confirmed are saved after every chunk, so an
+ *   interrupted upload continues where it stopped, even after the app restarts.
+ * - **One at a time.** A single worker uploads in order; a second request joins it. Before uploading, Drive is
+ *   searched for the backup, so a copy that finished just before a crash is never uploaded twice.
+ * - **Only intact files.** The local file's checksum is compared with the one recorded when it was verified,
+ *   before every upload. A missing or changed file is never uploaded.
  */
 
-export const EDITION_FOLDER: Record<BusinessEdition, string> = { 'drug-store': 'Drug Store', 'agro-chemicals': 'Agro-Chemicals' };
+export const EDITION_FOLDER: Record<BusinessEdition, string> = { 'drug-store': 'Drug Store', 'agro-chemicals': 'Agro-Chemicals', supermarket: 'Supermarket' };
 export const ROOT_FOLDER = 'Retail POS Backups';
 export const DAILY_FOLDER = 'Daily Backups';
 /** 8 MiB: a multiple of 256 KiB, as Google requires for every chunk but the last. */
 export const CHUNK_SIZE = 8 * 1024 * 1024;
-const BASE_DELAY_MS = 30_000;
-const MAX_DELAY_MS = 60 * 60_000;
-const QUOTA_DELAY_MS = 6 * 60 * 60_000;
+export const BASE_DELAY_MS = 30_000;
+export const MAX_DELAY_MS = 60 * 60_000;
+export const QUOTA_DELAY_MS = 6 * 60 * 60_000;
+/** A lost connection is retried soon (and at once when the network monitor sees the internet come back). */
+export const PAUSED_RETRY_MS = 60_000;
+/** How long a successful Drive check is trusted before the next round checks again. */
+export const DRIVE_CHECK_TTL_MS = 10 * 60_000;
+/** Upload records kept for backups that are no longer on this computer (history only). */
+const HISTORY_KEPT = 200;
 
-interface Job {
+type JobStatus = 'pending' | 'uploading' | 'paused' | 'uploaded' | 'failed' | 'auth-required';
+/** Why a job is not uploaded: Google's error kinds, plus problems with the local file. */
+type FailureKind = DriveError['kind'] | 'missing' | 'checksum' | 'not-verified';
+
+/** One upload in the persistent queue. */
+export interface Job {
+  /** Queue record id. */
+  id: string;
   backupId: string;
-  status: 'pending' | 'uploading' | 'uploaded' | 'failed';
+  fileName: string;
+  /** Where the file was when queued (for support). Uploads always read the path from the backup's manifest. */
+  localPath: string;
+  createdAt: string;
+  size: number;
+  sha256: string;
+  status: JobStatus;
+  /** Upload attempts that ended in an error (a dropped connection is not counted). */
   attempts: number;
-  nextAttemptAt: string;
+  lastAttemptAt: string | null;
+  /** When the next automatic attempt may start; null when it waits for the owner (or for reconnection). */
+  nextAttemptAt: string | null;
   sessionUri: string | null;
   offset: number;
   fileId: string | null;
   uploadedAt: string | null;
   lastError: string | null;
+  lastErrorKind: FailureKind | null;
 }
 
 interface CloudState {
@@ -53,6 +85,17 @@ interface CloudState {
 }
 
 const EMPTY_STATE: CloudState = { folders: null, account: null, quota: null, lastUploadAt: null, lastError: null, jobs: {} };
+const WAITING: JobStatus[] = ['pending', 'uploading', 'paused', 'failed'];
+/** Failures that are about the connection or a passing Google problem: retried as soon as the internet is back. */
+const TRANSIENT: FailureKind[] = ['network', 'server', 'rate'];
+const CHECKING: NetworkStatusDto = { state: 'checking', reason: null, checkedAt: null, changedAt: null };
+
+/** What the cloud service needs from the network monitor. */
+export interface NetworkView {
+  readonly online: boolean;
+  status(): NetworkStatusDto;
+  checkNow(): Promise<unknown>;
+}
 
 export interface CloudOptions {
   backups: BackupService;
@@ -61,6 +104,8 @@ export interface CloudOptions {
   clientSecret?: string | undefined;
   baseUrl?: string | undefined;
   logger: Logger;
+  /** The internet monitor. Without one (tests), the internet is assumed and only Google's answers count. */
+  network?: NetworkView;
   now?: () => Date;
   chunkSize?: number;
 }
@@ -71,6 +116,8 @@ export class CloudBackupService {
   private revoked = false;
   private running: Promise<void> | null = null;
   private progress: CloudStatusDto['progress'] = null;
+  private driveHealth: CloudStatusDto['drive'] = { state: 'unknown', checkedAt: null, message: null };
+  private lock: Promise<void> = Promise.resolve();
   private readonly endpoints;
   private readonly now: () => Date;
 
@@ -94,14 +141,75 @@ export class CloudBackupService {
 
   private async state(): Promise<CloudState> {
     try {
-      return { ...EMPTY_STATE, ...(JSON.parse(await fs.readFile(this.file(), 'utf8')) as Partial<CloudState>) };
+      const saved = JSON.parse(await fs.readFile(this.file(), 'utf8')) as Partial<CloudState>;
+      const state = { ...EMPTY_STATE, ...saved, jobs: { ...(saved.jobs ?? {}) } };
+      // Records written by the first version of the queue lack some fields.
+      for (const [id, job] of Object.entries(state.jobs)) state.jobs[id] = withDefaults(job);
+      return state;
     } catch {
       return { ...EMPTY_STATE, jobs: {} };
     }
   }
 
-  private async save(state: CloudState): Promise<void> {
-    await writeJsonAtomic(this.file(), state);
+  /**
+   * Every change to the queue file goes through here, one at a time: read, change, write (atomically).
+   * Without it, two changes made at the same moment (a new backup queued while an upload records its progress)
+   * could each overwrite the other's.
+   */
+  private mutate<T>(change: (state: CloudState) => T | Promise<T>): Promise<T> {
+    const run = this.lock.then(async () => {
+      const state = await this.state();
+      const result = await change(state);
+      await writeJsonAtomic(this.file(), state);
+      return result;
+    });
+    this.lock = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /** Reads the queue in turn with the changes, so a read never holds the file while it is being replaced. */
+  private read(): Promise<CloudState> {
+    const run = this.lock.then(() => this.state());
+    this.lock = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /* ---------- Start-up ---------- */
+
+  /**
+   * After a restart (or a crash, or a power cut): an upload that was running is set back to pending with its
+   * session kept, so it resumes from the last byte Google confirmed; records whose backup file has gone are
+   * marked; old history is trimmed. Nothing is uploaded twice and no backup is made because of this.
+   */
+  async recover(): Promise<{ resumed: number; missing: number }> {
+    const manifests = new Map((await this.options.backups.store.manifests()).map((manifest) => [manifest.id, manifest]));
+    const at = this.now().toISOString();
+    const result = await this.mutate(async (state) => {
+      let resumed = 0;
+      const missing: string[] = [];
+      for (const job of Object.values(state.jobs)) {
+        const manifest = manifests.get(job.backupId);
+        if (manifest) Object.assign(job, { fileName: basename(manifest.file), localPath: this.options.backups.paths.backupFile(manifest.file), createdAt: manifest.createdAt, size: manifest.size, sha256: manifest.sha256 });
+        if (job.status === 'uploading') {
+          Object.assign(job, { status: 'pending', nextAttemptAt: at });
+          resumed += 1;
+        }
+        if (job.status !== 'uploaded' && job.status !== 'auth-required') {
+          const present = manifest ? await fs.access(this.options.backups.paths.backupFile(manifest.file)).then(() => true, () => false) : false;
+          if (!present) {
+            Object.assign(job, { status: 'failed', nextAttemptAt: null, sessionUri: null, offset: 0, lastError: 'Not uploaded: the backup file is no longer on this computer.', lastErrorKind: 'missing' });
+            missing.push(job.backupId);
+          }
+        }
+      }
+      // History of uploads whose backups were removed by the retention rules: keep the newest few.
+      const gone = Object.values(state.jobs).filter((job) => job.status === 'uploaded' && !manifests.has(job.backupId)).sort((a, b) => (b.uploadedAt ?? '').localeCompare(a.uploadedAt ?? ''));
+      for (const job of gone.slice(HISTORY_KEPT)) delete state.jobs[job.backupId];
+      return { resumed, missing };
+    });
+    for (const id of result.missing) await this.mirror(id, { status: 'failed', fileId: null, uploadedAt: null, message: 'Not uploaded: the backup file is no longer on this computer.' });
+    if (result.resumed > 0 || result.missing.length > 0) this.options.logger.info({ resumed: result.resumed, missing: result.missing.length }, 'Google Drive upload queue recovered');
+    return { resumed: result.resumed, missing: result.missing.length };
   }
 
   /* ---------- Credentials (from Electron main only) ---------- */
@@ -112,7 +220,18 @@ export class CloudBackupService {
     this.credentials = { refreshToken };
     this.revoked = false;
     this.drive = new DriveClient(this.endpoints, new TokenManager({ endpoints: this.endpoints, clientId: this.options.clientId!, clientSecret: this.options.clientSecret, refreshToken }));
-    // Backups made while disconnected are queued now.
+    this.driveHealth = { state: 'unknown', checkedAt: null, message: null };
+    // Uploads that waited for reconnection are due again, and backups made while disconnected are queued now.
+    const resumed = await this.mutate((state) => {
+      const ids: string[] = [];
+      for (const job of Object.values(state.jobs)) {
+        if (job.status !== 'auth-required') continue;
+        Object.assign(job, { status: 'pending', nextAttemptAt: this.now().toISOString(), lastError: null, lastErrorKind: null });
+        ids.push(job.backupId);
+      }
+      return ids;
+    });
+    for (const id of resumed) await this.mirror(id, { status: 'pending', fileId: null, uploadedAt: null, message: null });
     await this.enqueueAll();
     void this.processQueue();
   }
@@ -121,19 +240,18 @@ export class CloudBackupService {
     this.credentials = null;
     this.drive = null;
     this.revoked = false;
-    const state = await this.state();
-    state.account = null;
-    state.quota = null;
-    await this.save(state);
-    await this.options.backups.store.log({ type: 'settings', outcome: 'info', message: 'Google Drive disconnected. Backups stay on this computer and the USB drive.' });
+    this.driveHealth = { state: 'unknown', checkedAt: null, message: null };
+    await this.mutate((state) => { state.account = null; state.quota = null; });
+    await this.options.backups.store.log({ type: 'cloud', outcome: 'info', message: 'Google Drive disconnected. Backups stay on this computer and the USB drive.' });
   }
 
   /* ---------- Status ---------- */
 
   async status(): Promise<CloudStatusDto> {
-    const state = await this.state();
+    const state = await this.read();
     const jobs = Object.values(state.jobs);
-    const waiting = jobs.filter((job) => job.status === 'pending' || job.status === 'uploading' || job.status === 'failed');
+    const count = (...statuses: JobStatus[]) => jobs.filter((job) => statuses.includes(job.status)).length;
+    const retries = jobs.filter((job) => WAITING.includes(job.status) && job.nextAttemptAt).map((job) => job.nextAttemptAt!).sort();
     return {
       state: !this.configured ? 'not-configured' : this.revoked ? 'reconnect-needed' : this.credentials ? 'connected' : 'disconnected',
       account: this.credentials || this.revoked ? state.account : null,
@@ -141,38 +259,84 @@ export class CloudBackupService {
       quota: this.credentials ? state.quota : null,
       lastUploadAt: state.lastUploadAt,
       lastError: state.lastError,
-      pending: jobs.filter((job) => job.status === 'pending' || job.status === 'uploading').length,
-      failed: jobs.filter((job) => job.status === 'failed').length,
-      uploaded: jobs.filter((job) => job.status === 'uploaded').length,
+      pending: count('pending', 'uploading', 'paused'),
+      failed: count('failed'),
+      uploaded: count('uploaded'),
+      authRequired: count('auth-required'),
+      drive: this.revoked ? { ...this.driveHealth, state: 'auth-required' } : this.credentials ? { ...this.driveHealth } : { state: 'unknown', checkedAt: null, message: null },
+      network: this.options.network?.status() ?? CHECKING,
       progress: this.progress,
-      nextAttemptAt: waiting.length > 0 ? waiting.map((job) => job.nextAttemptAt).sort()[0]! : null,
+      nextAttemptAt: retries[0] ?? null,
     };
   }
 
-  /** Refreshes the account details and storage figures shown in Settings (and checks the connection). */
-  async refreshAccount(): Promise<void> {
-    if (!this.drive) return;
+  /**
+   * Asks Google Drive itself: is the stored access still accepted (the token refresh) and does the Drive API
+   * answer? Also refreshes the account name and storage figures shown in Settings. True when Drive is usable.
+   */
+  async checkDrive(): Promise<boolean> {
+    const drive = this.drive;
+    if (!drive) return false;
     try {
-      const about = await this.drive.about();
-      const state = await this.state();
-      state.account = { email: about.email, name: about.name };
-      state.quota = about.quota;
-      await this.save(state);
+      const about = await drive.about();
+      await this.mutate((state) => { state.account = { email: about.email, name: about.name }; state.quota = about.quota; });
+      this.driveHealth = { state: 'available', checkedAt: this.now().toISOString(), message: null };
+      return true;
     } catch (error) {
       await this.recordError(error);
+      return false;
     }
+  }
+
+  /** Kept for the status route: the first look after connecting fetches the account details. */
+  async refreshAccount(): Promise<void> {
+    await this.checkDrive();
+  }
+
+  /* ---------- Network ---------- */
+
+  /**
+   * The network monitor's change event. When the internet comes back: uploads held back only by the connection
+   * (or by Google being briefly unavailable) become due, Drive is checked again, and the queue runs.
+   */
+  async onNetworkChange(status: NetworkStatusDto, previous: NetworkStatusDto): Promise<void> {
+    if (status.state !== 'online' || previous.state === 'online') return;
+    const due = await this.mutate((state) => {
+      let count = 0;
+      for (const job of Object.values(state.jobs)) {
+        const heldBack = job.status === 'paused' || (job.status === 'pending' && job.lastErrorKind !== null) || (job.status === 'failed' && job.lastErrorKind !== null && TRANSIENT.includes(job.lastErrorKind));
+        if (!heldBack) continue;
+        Object.assign(job, { status: 'pending', nextAttemptAt: this.now().toISOString() });
+        count += 1;
+      }
+      return count;
+    });
+    // Whatever Drive said before the connection dropped is out of date.
+    if (this.driveHealth.state !== 'quota-exceeded') this.driveHealth = { ...this.driveHealth, checkedAt: null };
+    if (due > 0) this.options.logger.info({ due }, 'Internet is back: waiting Google Drive uploads resume');
+    await this.processQueue();
   }
 
   /* ---------- Queue ---------- */
 
-  /** Queues one backup (daily or monthly; safety copies stay local, as with USB). Already uploaded: nothing to do. */
+  /**
+   * Queues one backup that was made and verified (daily or monthly; safety copies stay local, as with USB).
+   * Already queued or uploaded: nothing to do, so a backup is never queued twice.
+   */
   async enqueue(manifest: BackupManifest): Promise<void> {
     if (!this.wanted || manifest.kind === 'pre-restore') return;
-    const state = await this.state();
-    if (state.jobs[manifest.id]?.status === 'uploaded') return;
-    state.jobs[manifest.id] ??= { backupId: manifest.id, status: 'pending', attempts: 0, nextAttemptAt: this.now().toISOString(), sessionUri: null, offset: 0, fileId: null, uploadedAt: null, lastError: null };
-    await this.save(state);
-    await this.mirror(manifest.id, { status: 'pending', fileId: null, uploadedAt: null, message: null });
+    if (manifest.verification.level === 'failed' || manifest.verification.level === 'created') return;
+    const status: JobStatus = this.revoked ? 'auth-required' : 'pending';
+    const added = await this.mutate((state) => {
+      if (state.jobs[manifest.id]) return false;
+      state.jobs[manifest.id] = {
+        id: randomUUID(), backupId: manifest.id, fileName: basename(manifest.file), localPath: this.options.backups.paths.backupFile(manifest.file), createdAt: manifest.createdAt,
+        size: manifest.size, sha256: manifest.sha256, status, attempts: 0, lastAttemptAt: null, nextAttemptAt: status === 'pending' ? this.now().toISOString() : null,
+        sessionUri: null, offset: 0, fileId: null, uploadedAt: null, lastError: null, lastErrorKind: null,
+      };
+      return true;
+    });
+    if (added) await this.mirror(manifest.id, { status, fileId: null, uploadedAt: null, message: status === 'auth-required' ? 'Waiting for Google Drive to be connected again.' : null });
   }
 
   private async enqueueAll(): Promise<void> {
@@ -181,7 +345,7 @@ export class CloudBackupService {
     }
   }
 
-  /** Owner's "Upload now": every backup not yet in Drive is queued and due now. */
+  /** Owner's "Upload now": every backup not yet in Drive is queued and due now. Tried even if the monitor says offline. */
   async uploadNow(backupId?: string): Promise<CloudStatusDto> {
     this.requireConnected();
     if (backupId) {
@@ -192,23 +356,24 @@ export class CloudBackupService {
     } else {
       await this.enqueueAll();
     }
-    await this.makeDue((job) => job.status !== 'uploaded');
-    void this.processQueue();
+    await this.makeDue((job) => job.status !== 'uploaded' && job.status !== 'uploading');
+    void this.processQueue({ evenOffline: true });
     return this.status();
   }
 
   /** Owner's "Retry failed uploads". */
   async retryFailed(): Promise<CloudStatusDto> {
     this.requireConnected();
-    await this.makeDue((job) => job.status === 'failed');
-    void this.processQueue();
+    await this.makeDue((job) => job.status === 'failed' || job.status === 'paused');
+    this.driveHealth = { ...this.driveHealth, checkedAt: null };
+    void this.processQueue({ evenOffline: true });
     return this.status();
   }
 
   private async makeDue(which: (job: Job) => boolean): Promise<void> {
-    const state = await this.state();
-    for (const job of Object.values(state.jobs)) if (which(job)) Object.assign(job, { status: 'pending', nextAttemptAt: this.now().toISOString() });
-    await this.save(state);
+    await this.mutate((state) => {
+      for (const job of Object.values(state.jobs)) if (which(job)) Object.assign(job, { status: 'pending', nextAttemptAt: this.now().toISOString() });
+    });
   }
 
   private requireConnected(): DriveClient {
@@ -218,30 +383,45 @@ export class CloudBackupService {
     return this.drive;
   }
 
-  /** Uploads every job that is due, one at a time. Single-flight: a second call joins the running one. */
-  processQueue(): Promise<void> {
+  /**
+   * Uploads every job that is due, one at a time. Single worker: a second call while one runs joins it, so two
+   * uploads of the same backup can never run together. Skipped while the internet is known to be down (the
+   * monitor starts it again when it returns), during a restore, and while Drive needs reconnecting.
+   */
+  processQueue(options: { evenOffline?: boolean } = {}): Promise<void> {
     if (!this.drive || this.revoked || this.options.backups.maintenance) return Promise.resolve();
+    if (!options.evenOffline && this.options.network && !this.options.network.online) return Promise.resolve();
     this.running ??= this.runQueue().finally(() => { this.running = null; });
     return this.running;
   }
 
   private async runQueue(): Promise<void> {
+    let driveChecked = false;
     for (;;) {
-      const state = await this.state();
+      const state = await this.read();
       const now = this.now().toISOString();
-      const job = Object.values(state.jobs).filter((item) => (item.status === 'pending' || item.status === 'failed' || item.status === 'uploading') && item.nextAttemptAt <= now).sort((a, b) => a.nextAttemptAt.localeCompare(b.nextAttemptAt))[0];
+      const job = Object.values(state.jobs)
+        .filter((item) => (item.status === 'pending' || item.status === 'paused' || item.status === 'failed') && item.nextAttemptAt !== null && item.nextAttemptAt <= now)
+        .sort((a, b) => a.nextAttemptAt!.localeCompare(b.nextAttemptAt!) || a.createdAt.localeCompare(b.createdAt))[0];
       if (!job || !this.drive || this.revoked || this.options.backups.maintenance) return;
+      // Before the first upload of a round: is the access still accepted and does Drive answer? (Cached briefly.)
+      if (!driveChecked) {
+        const fresh = this.driveHealth.state === 'available' && this.driveHealth.checkedAt !== null && this.now().getTime() - new Date(this.driveHealth.checkedAt).getTime() < DRIVE_CHECK_TTL_MS;
+        if (!fresh && !(await this.checkDrive())) return;
+        driveChecked = true;
+      }
       const ok = await this.uploadJob(job.backupId);
       if (!ok) return; // stop the round; later jobs wait for the next check
     }
   }
 
-  private async updateJob(backupId: string, change: Partial<Job>): Promise<Job> {
-    const state = await this.state();
-    const job = { ...state.jobs[backupId]!, ...change };
-    state.jobs[backupId] = job;
-    await this.save(state);
-    return job;
+  private async updateJob(backupId: string, change: Partial<Job> | ((job: Job) => Partial<Job>)): Promise<Job | null> {
+    return this.mutate((state) => {
+      const job = state.jobs[backupId];
+      if (!job) return null;
+      Object.assign(job, typeof change === 'function' ? change(job) : change);
+      return { ...job };
+    });
   }
 
   private async mirror(backupId: string, cloud: BackupManifest['cloud']): Promise<void> {
@@ -250,7 +430,7 @@ export class CloudBackupService {
   }
 
   private async ensureFolders(drive: DriveClient): Promise<{ rootId: string; editionId: string; dailyId: string }> {
-    const state = await this.state();
+    const state = await this.read();
     if (state.folders) {
       // The owner may have deleted the folder in Drive: check it still exists and is not in the bin.
       const daily = await drive.getFile(state.folders.dailyId).catch((error: unknown) => (error instanceof DriveError && error.kind === 'not-found' ? null : Promise.reject(error)));
@@ -261,25 +441,39 @@ export class CloudBackupService {
     const editionFolder = (await drive.findFolder(`edition:${edition}`, root.id)) ?? (await drive.createFolder(EDITION_FOLDER[edition], root.id, `edition:${edition}`));
     const daily = (await drive.findFolder(`daily:${edition}`, editionFolder.id)) ?? (await drive.createFolder(DAILY_FOLDER, editionFolder.id, `daily:${edition}`));
     const folders = { rootId: root.id, editionId: editionFolder.id, dailyId: daily.id };
-    const fresh = await this.state();
-    fresh.folders = folders;
-    await this.save(fresh);
+    await this.mutate((fresh) => { fresh.folders = folders; });
     return folders;
   }
 
-  /** Uploads one backup. Returns false when the round should stop (offline, quota, revoked). */
+  /** Uploads one backup. Returns false when the round should stop (offline, Drive unavailable, quota, revoked). */
   private async uploadJob(backupId: string): Promise<boolean> {
     const drive = this.drive!;
     const manifest = await this.options.backups.store.manifest(backupId);
-    if (!manifest || manifest.verification.level === 'failed' || manifest.verification.level === 'created') {
-      await this.dropJob(backupId, manifest ? 'Not uploaded: the backup failed its check.' : 'Not uploaded: the backup was removed from this computer first.');
+    if (!manifest) {
+      await this.block(backupId, 'missing', 'Not uploaded: the backup is no longer on this computer.');
+      return true;
+    }
+    if (manifest.verification.level === 'failed' || manifest.verification.level === 'created') {
+      await this.block(backupId, 'not-verified', 'Not uploaded: only backups that passed their check are uploaded.');
       return true;
     }
     const file = this.options.backups.paths.backupFile(manifest.file);
     this.options.backups.markInUse(backupId);
     try {
-      await fs.access(file);
-      let job = await this.updateJob(backupId, { status: 'uploading', attempts: ((await this.state()).jobs[backupId]?.attempts ?? 0) + 1 });
+      // The file must still be here, and exactly as it was when it was verified: a missing, partial or changed
+      // file is never uploaded.
+      const actual = await sha256File(file).catch(() => null);
+      if (actual === null) {
+        await this.block(backupId, 'missing', 'Not uploaded: the backup file is no longer on this computer.');
+        return true;
+      }
+      if (!sameDigest(actual, manifest.sha256)) {
+        await this.block(backupId, 'checksum', 'Not uploaded: the backup file on this computer no longer matches the checksum recorded when it was made, so it may be damaged. Make a new backup.');
+        return true;
+      }
+
+      let job = await this.updateJob(backupId, { status: 'uploading', lastAttemptAt: this.now().toISOString() });
+      if (!job) return true;
       await this.mirror(backupId, { status: 'uploading', fileId: null, uploadedAt: null, message: null });
       const folders = await this.ensureFolders(drive);
 
@@ -295,7 +489,7 @@ export class CloudBackupService {
       let offset = 0;
       let sessionUri = job.sessionUri;
       if (sessionUri) {
-        const status = await drive.uploadStatus(sessionUri, manifest.size).catch(() => ({ expired: true as const }));
+        const status = await drive.uploadStatus(sessionUri, manifest.size).catch((error: unknown) => (error instanceof DriveError && ['network', 'revoked', 'auth'].includes(error.kind) ? Promise.reject(error) : { expired: true as const }));
         if ('done' in status) return await this.complete(backupId, status.done, manifest, drive);
         if ('next' in status) offset = status.next;
         else sessionUri = null;
@@ -361,53 +555,102 @@ export class CloudBackupService {
     return true;
   }
 
+  /** Recorded as uploaded only here, after Google returned the file and its size and checksum matched. */
   private async finish(backupId: string, stored: DriveFile, manifest: BackupManifest): Promise<void> {
     const at = this.now().toISOString();
-    await this.updateJob(backupId, { status: 'uploaded', fileId: stored.id, uploadedAt: at, sessionUri: null, offset: manifest.size, lastError: null });
-    const state = await this.state();
-    state.lastUploadAt = at;
-    state.lastError = null;
-    await this.save(state);
+    await this.mutate((state) => {
+      const job = state.jobs[backupId];
+      if (job) Object.assign(job, { status: 'uploaded', fileId: stored.id, uploadedAt: at, sessionUri: null, offset: manifest.size, nextAttemptAt: null, lastError: null, lastErrorKind: null });
+      state.lastUploadAt = at;
+      state.lastError = null;
+    });
+    this.driveHealth = { state: 'available', checkedAt: at, message: null };
     await this.mirror(backupId, { status: 'uploaded', fileId: stored.id, uploadedAt: at, message: null });
-    await this.options.backups.store.log({ type: 'usb-copy', outcome: 'success', backupId, message: `Backup ${backupId} uploaded to Google Drive and checked.` });
+    await this.options.backups.store.log({ type: 'cloud', outcome: 'success', backupId, message: `Backup ${backupId} uploaded to Google Drive and checked.` });
     this.options.logger.info({ backupId }, 'Backup uploaded to Google Drive');
   }
 
-  private async dropJob(backupId: string, message: string): Promise<void> {
-    const state = await this.state();
-    delete state.jobs[backupId];
-    await this.save(state);
-    this.options.logger.info({ backupId }, message);
+  /** A problem with the local file: not retried automatically (the owner can retry, or make a new backup). */
+  private async block(backupId: string, kind: FailureKind, message: string): Promise<void> {
+    const job = await this.updateJob(backupId, { status: 'failed', nextAttemptAt: null, sessionUri: null, offset: 0, lastError: message, lastErrorKind: kind, lastAttemptAt: this.now().toISOString() });
+    if (!job) return;
+    await this.mirror(backupId, { status: 'failed', fileId: null, uploadedAt: null, message });
+    await this.options.backups.store.log({ type: 'cloud', outcome: 'failure', backupId, message: `Google Drive upload of ${backupId}: ${message}` });
+    this.options.logger.warn({ backupId, kind }, 'Backup not uploaded: problem with the local file');
   }
 
-  /** Records a failure and decides when to try again: sooner for a dropped connection, much later for a full Drive. */
+  /**
+   * Records a failure and decides what happens next:
+   * - connection lost: paused, resumed as soon as the internet is back (not counted as a failed attempt);
+   * - access revoked or expired: every waiting upload waits for reconnection, never retried in a loop;
+   * - Drive full: retried after hours, not seconds;
+   * - anything else (Drive unavailable, a damaged copy): retried with exponential backoff, at most an hour apart.
+   */
   private async failJob(backupId: string, error: unknown): Promise<boolean> {
     const drive = error instanceof DriveError ? error : new DriveError('server', (error as Error).message);
-    const state = await this.state();
-    const job = state.jobs[backupId];
-    if (!job) return false;
-    const delay = drive.kind === 'quota' ? QUOTA_DELAY_MS : Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.max(0, job.attempts - 1));
-    const jitter = Math.floor(Math.random() * Math.min(15_000, delay / 4));
-    Object.assign(job, { status: 'failed', nextAttemptAt: new Date(this.now().getTime() + delay + jitter).toISOString(), lastError: drive.message });
-    state.lastError = { at: this.now().toISOString(), message: drive.message, kind: drive.kind };
-    await this.save(state);
-    await this.mirror(backupId, { status: 'failed', fileId: null, uploadedAt: null, message: drive.message });
-    if (drive.kind === 'revoked') {
-      this.revoked = true;
-      this.drive = null;
+    if (drive.kind === 'revoked' || drive.kind === 'auth') {
+      await this.recordError(drive);
+      return false;
     }
-    await this.options.backups.store.log({ type: 'usb-copy', outcome: 'failure', backupId, message: `Google Drive upload of ${backupId} failed: ${drive.message}` });
-    this.options.logger.warn({ backupId, kind: drive.kind }, 'Google Drive upload failed; will retry');
-    // A dropped connection, a full Drive or revoked access affects every job: stop this round.
-    return !['network', 'quota', 'revoked', 'auth'].includes(drive.kind);
+    const now = this.now();
+    const job = await this.updateJob(backupId, (current) => {
+      if (drive.kind === 'network') {
+        return { status: 'paused', nextAttemptAt: new Date(now.getTime() + PAUSED_RETRY_MS).toISOString(), lastError: drive.message, lastErrorKind: 'network' };
+      }
+      const attempts = current.attempts + 1;
+      const delay = drive.kind === 'quota' ? QUOTA_DELAY_MS : Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** (attempts - 1));
+      const jitter = Math.floor(Math.random() * Math.min(15_000, delay / 4));
+      return { status: 'failed', attempts, nextAttemptAt: new Date(now.getTime() + delay + jitter).toISOString(), lastError: drive.message, lastErrorKind: drive.kind };
+    });
+    await this.recordError(drive);
+    if (!job) return false;
+    await this.mirror(backupId, { status: job.status === 'paused' ? 'paused' : 'failed', fileId: null, uploadedAt: null, message: drive.message });
+    if (drive.kind !== 'network') {
+      await this.options.backups.store.log({ type: 'cloud', outcome: 'failure', backupId, message: `Google Drive upload of ${backupId} failed: ${drive.message}` });
+    }
+    this.options.logger.warn({ backupId, kind: drive.kind }, drive.kind === 'network' ? 'Google Drive upload paused: no connection' : 'Google Drive upload failed; will retry');
+    // A dropped connection, an unavailable or full Drive affect every job: stop this round.
+    return !['network', 'quota', 'server', 'rate'].includes(drive.kind);
   }
 
+  /** What Google's answer means for Drive as a whole (separate from the internet), and the last problem shown. */
   private async recordError(error: unknown): Promise<void> {
     const drive = error instanceof DriveError ? error : new DriveError('server', (error as Error).message);
-    if (drive.kind === 'revoked') { this.revoked = true; this.drive = null; }
-    const state = await this.state();
-    state.lastError = { at: this.now().toISOString(), message: drive.message, kind: drive.kind };
-    await this.save(state);
+    const at = this.now().toISOString();
+    if (drive.kind === 'revoked' || drive.kind === 'auth') {
+      await this.needsReconnect(drive.kind === 'revoked' ? drive.message : 'Google Drive no longer accepts this app\'s access. Connect Google Drive again.');
+    } else if (drive.kind === 'quota') {
+      this.driveHealth = { state: 'quota-exceeded', checkedAt: at, message: drive.message };
+    } else if (drive.kind === 'network') {
+      this.driveHealth = { state: 'unavailable', checkedAt: at, message: 'Google Drive could not be reached.' };
+      // The monitor may not have noticed yet: check the internet now rather than in up to 30 seconds.
+      void this.options.network?.checkNow().catch(() => undefined);
+    } else if (drive.kind === 'server' || drive.kind === 'rate') {
+      this.driveHealth = { state: 'unavailable', checkedAt: at, message: drive.message };
+    }
+    await this.mutate((state) => { state.lastError = { at, message: drive.message, kind: drive.kind }; });
+  }
+
+  /** Access revoked or expired: uploads stop and wait (they are kept); the owner is told once, in Backup history. */
+  private async needsReconnect(message: string): Promise<void> {
+    const first = !this.revoked;
+    this.revoked = true;
+    this.drive = null;
+    this.driveHealth = { state: 'auth-required', checkedAt: this.now().toISOString(), message };
+    const waiting = await this.mutate((state) => {
+      const ids: string[] = [];
+      for (const job of Object.values(state.jobs)) {
+        if (!WAITING.includes(job.status)) continue;
+        Object.assign(job, { status: 'auth-required', nextAttemptAt: null, lastError: message, lastErrorKind: 'revoked' });
+        ids.push(job.backupId);
+      }
+      return ids;
+    });
+    for (const id of waiting) await this.mirror(id, { status: 'auth-required', fileId: null, uploadedAt: null, message: 'Waiting for Google Drive to be connected again.' });
+    if (first) {
+      await this.options.backups.store.log({ type: 'cloud', outcome: 'failure', message: `Google Drive needs to be connected again (${waiting.length} backup${waiting.length === 1 ? '' : 's'} waiting). Open Settings → Backup and choose Connect again.` });
+      this.options.logger.warn({ waiting: waiting.length }, 'Google Drive access refused: reconnection needed');
+    }
   }
 
   /* ---------- Cloud backups and restore ---------- */
@@ -484,4 +727,14 @@ async function md5File(file: string): Promise<string> {
   const hash = createHash('md5');
   await pipeline(createReadStream(file), hash);
   return hash.digest('hex');
+}
+
+/** Fills fields that records written by the first version of the queue (Task 16C) do not have. */
+function withDefaults(job: Partial<Job> & { backupId: string }): Job {
+  return {
+    id: job.id ?? `q-${job.backupId}`, backupId: job.backupId, fileName: job.fileName ?? `${job.backupId}.posbk`, localPath: job.localPath ?? '', createdAt: job.createdAt ?? '',
+    size: job.size ?? 0, sha256: job.sha256 ?? '', status: job.status ?? 'pending', attempts: job.attempts ?? 0, lastAttemptAt: job.lastAttemptAt ?? null,
+    nextAttemptAt: job.nextAttemptAt === undefined ? new Date(0).toISOString() : job.nextAttemptAt, sessionUri: job.sessionUri ?? null, offset: job.offset ?? 0,
+    fileId: job.fileId ?? null, uploadedAt: job.uploadedAt ?? null, lastError: job.lastError ?? null, lastErrorKind: job.lastErrorKind ?? null,
+  };
 }

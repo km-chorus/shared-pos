@@ -81,6 +81,7 @@ export function summarizeStock(product: Product, batches: ProductBatch[], now: D
 const UNIT_PLURALS: Record<UnitOfMeasure, string> = {
   Pack: 'packs', Box: 'boxes', Bottle: 'bottles', Strip: 'strips', Sachet: 'sachets', Tube: 'tubes', Piece: 'pieces', Vial: 'vials',
   Jerrycan: 'jerrycans', Bag: 'bags', Packet: 'packets', Tin: 'tins', Carton: 'cartons', Drum: 'drums',
+  Can: 'cans', Jar: 'jars', Roll: 'rolls', Loaf: 'loaves', Dozen: 'dozen',
 };
 
 /** A quantity with its unit in words: 1 box, 14 boxes. */

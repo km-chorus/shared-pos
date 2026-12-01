@@ -1,5 +1,7 @@
 # Dual-Business POS and Inventory System
 
+> **Note (2026-11-28):** the local database is now **SQLite** (one file per installation, no database server), not MySQL. MySQL is planned only as a future central database for synchronisation. Current design: [DATABASE.md](DATABASE.md) and [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md). This document is kept as it was written; where it says MySQL for the local database, read SQLite.
+
 ## Planning Status
 
 Draft for client review. This document defines the proposed first release and its technical direction; it is not authorization to begin implementation. Items marked **Decision required** should be resolved before the affected workflow is finalized. Proposed defaults are planning assumptions, not confirmed business policy.

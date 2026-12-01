@@ -22,6 +22,7 @@ import { useBarcodeScanner } from './utils/useBarcodeScanner.js';
 import '../Stock/stock.css';
 import './pos.css';
 import { nameWithPackaging } from '../../inventory/packaging.js';
+import { edition } from '../../edition/edition.js';
 
 type Stage = 'cart' | 'payment' | 'completed';
 const STAGES: Array<{ key: Stage; label: string }> = [
@@ -156,7 +157,7 @@ export function PosPage() {
           <div className="pos-feedback" aria-live="polite">
             {feedback && <InlineNotice key={feedback.id} tone={feedback.tone} message={feedback.message} autoDismissMs={4000} onDismiss={dismissFeedback} />}
           </div>
-          <div className="pos-grid">
+          <div className={`pos-grid${edition.features.productImages ? ' has-catalogue' : ''}`}>
             <ProductSearch
               products={store.products}
               batches={store.batches}
@@ -167,6 +168,7 @@ export function PosPage() {
               barcodeRef={barcodeRef}
               onAdd={(productId) => add(productId)}
               onCode={(code, source) => handleCode(code, source)}
+              layout={edition.features.productImages ? 'grid' : 'list'}
             />
             <CartPanel
               cart={cart}

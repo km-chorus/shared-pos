@@ -3,11 +3,11 @@ import request from 'supertest';
 import { createDatabaseClient } from '@pos/database';
 import { createApp } from './app.js';
 import { createDatabaseGateway } from './database/database.js';
-import { clientHeaders, memoryLogger, testConfig } from './test/helpers.js';
+import { clientHeaders, memoryLogger, testConfig, isTestDatabaseUrl } from './test/helpers.js';
 
 /** Shop settings kept in the database (TEST_DATABASE_URL: a migrated throwaway database). */
 const url = process.env.TEST_DATABASE_URL?.trim() ?? '';
-const usable = url.startsWith('mysql://') && /test/i.test(decodeURIComponent(new URL(url).pathname));
+const usable = isTestDatabaseUrl(url);
 
 const app = {
   display: { dateFormat: 'dd/MM/yyyy', timeFormat: '12h' },
@@ -19,7 +19,7 @@ const app = {
 const business = { name: 'Good Health Pharmacy', address: '12 Ring Road, Accra', phone: '024 123 4567', email: 'shop@example.com', gpsAddress: 'GA-123-4567', logoDataUrl: `data:image/png;base64,${'A'.repeat(200_000)}` };
 
 describe.skipIf(!usable)('Shop settings API (MySQL)', () => {
-  const prisma = createDatabaseClient(url || 'mysql://x@127.0.0.1/x');
+  const prisma = createDatabaseClient(url || 'file:./unused-test.db');
   let server: ReturnType<typeof createApp>;
   let headers: Record<string, string>;
   let close: () => Promise<void>;

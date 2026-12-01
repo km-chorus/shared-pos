@@ -1,10 +1,10 @@
 {
   "name": "@pos/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Offline point of sale and stock control for drug stores and agro-chemical shops",
+  "description": "Chorvex POS: offline point of sale and stock control for drug stores, agro-chemical shops and supermarkets",
   "author": {
-    "name": "Local Business POS"
+    "name": "Chorvex POS"
   },
   "main": "out/main/index.js",
   "scripts": {
@@ -16,7 +16,9 @@
     "package:drug": "node scripts/package.mjs drug_store",
     "package:agro": "node scripts/package.mjs agro_chemicals",
     "package:drug:dir": "node scripts/package.mjs drug_store --dir",
-    "package:agro:dir": "node scripts/package.mjs agro_chemicals --dir"
+    "package:agro:dir": "node scripts/package.mjs agro_chemicals --dir",
+    "package:super": "node scripts/package.mjs supermarket",
+    "package:super:dir": "node scripts/package.mjs supermarket --dir"
   },
   "dependencies": {
     "dotenv": "^16.6.1",

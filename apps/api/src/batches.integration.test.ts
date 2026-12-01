@@ -3,7 +3,7 @@ import request from 'supertest';
 import { createDatabaseClient } from '@pos/database';
 import { createApp } from './app.js';
 import { createDatabaseGateway } from './database/database.js';
-import { clientHeaders, memoryLogger, testConfig } from './test/helpers.js';
+import { clientHeaders, memoryLogger, testConfig, isTestDatabaseUrl } from './test/helpers.js';
 
 /**
  * Batch management and expiry tracking against real MySQL databases. Runs when TEST_DATABASE_URL (Drug
@@ -11,7 +11,7 @@ import { clientHeaders, memoryLogger, testConfig } from './test/helpers.js';
  * contain "test". They delete those databases' data.
  */
 const urls = { drug: process.env.TEST_DATABASE_URL?.trim() ?? '', agro: process.env.TEST_AGRO_DATABASE_URL?.trim() ?? '' };
-const usable = (url: string) => url.startsWith('mysql://') && /test/i.test(decodeURIComponent(new URL(url).pathname));
+const usable = (url: string) => isTestDatabaseUrl(url);
 
 // Fixed business date: 2026-11-18.
 const NOW = new Date('2026-11-18T12:00:00.000Z');

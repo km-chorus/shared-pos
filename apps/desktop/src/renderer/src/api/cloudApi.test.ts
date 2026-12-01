@@ -2,12 +2,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudStatusDto } from '@pos/shared-types';
-import { cloudApi, cloudIsBusy, cloudStateLabel, cloudUploadLabel, quotaText, uploadPercent } from './cloudApi.js';
+import { cloudApi, cloudIsBusy, cloudStateLabel, cloudUploadLabel, driveServiceText, networkText, quotaText, uploadPercent } from './cloudApi.js';
 import { formatBytes } from './backupApi.js';
 
 const base: CloudStatusDto = {
   state: 'connected', account: { email: 'owner@example.com', name: null }, folder: { ready: true, path: 'Retail POS Backups/Drug Store/Daily Backups' },
-  quota: null, lastUploadAt: null, lastError: null, pending: 0, failed: 0, uploaded: 3, progress: null, nextAttemptAt: null,
+  quota: null, lastUploadAt: null, lastError: null, pending: 0, failed: 0, uploaded: 3, authRequired: 0, progress: null, nextAttemptAt: null,
+  drive: { state: 'available', checkedAt: null, message: null }, network: { state: 'online', reason: null, checkedAt: null, changedAt: null },
 };
 
 describe('Google Drive wording', () => {
@@ -28,6 +29,8 @@ describe('Google Drive wording', () => {
     expect(cloudUploadLabel('uploading').tone).toBe('warning');
     expect(cloudUploadLabel('failed').tone).toBe('danger');
     expect(cloudUploadLabel('uploaded')).toEqual({ label: 'On Drive', tone: 'success' });
+    expect(cloudUploadLabel('paused')).toEqual({ label: 'Paused: no internet', tone: 'warning' });
+    expect(cloudUploadLabel('auth-required')).toEqual({ label: 'Reconnect Drive', tone: 'danger' });
     expect(cloudUploadLabel('not-configured').tone).toBe('neutral');
   });
 
@@ -81,5 +84,28 @@ describe('Google Drive card (static)', () => {
       expect(text).not.toMatch(/refresh_?token|access_?token|client_?secret/i);
       expect(text).not.toMatch(/\b(localStorage|sessionStorage)\s*[.[]/);
     }
+  });
+});
+
+describe('internet and Google Drive, told apart', () => {
+  it('describes the internet as the monitor found it', () => {
+    expect(networkText({ state: 'online', reason: null, checkedAt: null, changedAt: null })).toEqual({ label: 'Connected', tone: 'success' });
+    expect(networkText({ state: 'offline', reason: 'no-network', checkedAt: null, changedAt: null }).label).toMatch(/working offline/);
+    expect(networkText({ state: 'connection-error', reason: 'no-internet', checkedAt: null, changedAt: null }).label).toMatch(/network is connected but the internet is not reachable/);
+    expect(networkText({ state: 'connection-error', reason: 'captive-portal', checkedAt: null, changedAt: null }).label).toMatch(/signing in/);
+    expect(networkText({ state: 'checking', reason: null, checkedAt: null, changedAt: null }).label).toBe('Checking…');
+  });
+
+  it('describes Google Drive itself separately', () => {
+    expect(driveServiceText({ state: 'available', checkedAt: null, message: null }).tone).toBe('success');
+    expect(driveServiceText({ state: 'unavailable', checkedAt: null, message: 'Google Drive is temporarily unavailable (503)' }).label).toMatch(/Not answering \(Google Drive is temporarily unavailable \(503\)\)/);
+    expect(driveServiceText({ state: 'auth-required', checkedAt: null, message: null }).tone).toBe('danger');
+    expect(driveServiceText({ state: 'quota-exceeded', checkedAt: null, message: null }).label).toBe('Full');
+  });
+
+  it('the card badge: waiting for internet, or Drive unavailable, instead of a green "Connected"', () => {
+    expect(cloudStateLabel({ ...base, network: { state: 'offline', reason: 'no-network', checkedAt: null, changedAt: null } })).toEqual({ label: 'Waiting for internet', tone: 'neutral' });
+    expect(cloudStateLabel({ ...base, drive: { state: 'unavailable', checkedAt: null, message: null } })).toEqual({ label: 'Drive unavailable', tone: 'warning' });
+    expect(cloudStateLabel({ ...base, drive: { state: 'quota-exceeded', checkedAt: null, message: null } }).label).toBe('Drive full');
   });
 });

@@ -22,6 +22,8 @@ import { createBackupRouter, maintenanceGuard } from './modules/backup/backup.ro
 import { BackupService } from './modules/backup/backup.service.js';
 import { CloudBackupService } from './modules/backup/cloud/cloud.service.js';
 import { createHealthRouter } from './routes/health.js';
+import { NetworkMonitor } from './modules/network/network.monitor.js';
+import { createNetworkRouter } from './modules/network/network.routes.js';
 import { createSettingsRouter } from './modules/settings/settings.routes.js';
 import { SettingsService } from './modules/settings/settings.service.js';
 
@@ -30,7 +32,7 @@ export const API_PREFIX = '/api/v1';
 const OPEN_PATHS = [`${API_PREFIX}/health`];
 
 export interface AppDependencies {
-  config: Pick<ApiConfig, 'edition' | 'API_PORT' | 'clientSecret' | 'SESSION_IDLE_MINUTES' | 'SESSION_MAX_HOURS' | 'DATABASE_URL' | 'BACKUP_ROOT' | 'MYSQL_BIN_DIR' | 'MIGRATIONS_DIR' | 'APP_VERSION' | 'GOOGLE_OAUTH_CLIENT_ID' | 'GOOGLE_OAUTH_CLIENT_SECRET' | 'GOOGLE_API_BASE_URL'>;
+  config: Pick<ApiConfig, 'edition' | 'API_PORT' | 'clientSecret' | 'SESSION_IDLE_MINUTES' | 'SESSION_MAX_HOURS' | 'DATABASE_URL' | 'BACKUP_ROOT' | 'MIGRATIONS_DIR' | 'PRODUCT_IMAGES_DIR' | 'APP_VERSION' | 'GOOGLE_OAUTH_CLIENT_ID' | 'GOOGLE_OAUTH_CLIENT_SECRET' | 'GOOGLE_API_BASE_URL'>;
   logger: Logger;
   database: DatabaseGateway;
   /** Limit on password attempts (sign-in and owner setup) per window. */
@@ -40,6 +42,8 @@ export interface AppDependencies {
   backups?: BackupService;
   /** A ready-made Google Drive service (tests). */
   cloud?: CloudBackupService;
+  /** A ready-made internet monitor (tests). Built but not started here: the server starts it. */
+  network?: NetworkMonitor;
 }
 
 /**
@@ -47,7 +51,7 @@ export interface AppDependencies {
  * guard (before any body is parsed), body parsing with a size limit, the versioned routes, and finally
  * the 404 and error handlers.
  */
-export function createApp({ config, logger, database, passwordAttempts = { windowMs: 15 * 60_000, max: 20 }, now, backups: givenBackups, cloud: givenCloud }: AppDependencies) {
+export function createApp({ config, logger, database, passwordAttempts = { windowMs: 15 * 60_000, max: 20 }, now, backups: givenBackups, cloud: givenCloud, network: givenNetwork }: AppDependencies) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
@@ -90,15 +94,19 @@ export function createApp({ config, logger, database, passwordAttempts = { windo
 
   const backups = givenBackups ?? new BackupService({ config, database, logger, ...(now ? { now } : {}) });
 
+  const network = givenNetwork ?? new NetworkMonitor({ logger, ...(now ? { now } : {}) });
   const cloud = givenCloud ?? new CloudBackupService({
-    backups, edition: config.edition, clientId: config.GOOGLE_OAUTH_CLIENT_ID, clientSecret: config.GOOGLE_OAUTH_CLIENT_SECRET, baseUrl: config.GOOGLE_API_BASE_URL, logger, ...(now ? { now } : {}),
+    backups, edition: config.edition, clientId: config.GOOGLE_OAUTH_CLIENT_ID, clientSecret: config.GOOGLE_OAUTH_CLIENT_SECRET, baseUrl: config.GOOGLE_API_BASE_URL, logger, network, ...(now ? { now } : {}),
   });
   backups.attachCloud(cloud);
+  // When the internet comes back, waiting Google Drive uploads resume by themselves.
+  network.onChange((status, previous) => { void cloud.onNetworkChange(status, previous).catch((error: Error) => logger.warn({ err: error.message }, 'Resuming Google Drive uploads failed')); });
 
   const api = Router();
   // During a restore, nothing but status and progress is served.
   api.use(maintenanceGuard(backups));
   api.use(createHealthRouter({ edition: config.edition, database }));
+  api.use('/network', createNetworkRouter(network));
   api.use('/auth', createAuthRouter(auth, passwordAttempts));
   api.use('/products', createProductRouter(products, auth, config.edition));
   api.use('/inventory', createInventoryRouter(inventory, auth));
@@ -112,5 +120,5 @@ export function createApp({ config, logger, database, passwordAttempts = { windo
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));
-  return Object.assign(app, { services: { auth, products, inventory, batches, sales, reports, settings, backups, cloud } });
+  return Object.assign(app, { services: { auth, products, inventory, batches, sales, reports, settings, backups, cloud, network } });
 }

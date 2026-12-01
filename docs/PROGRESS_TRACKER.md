@@ -1,8 +1,8 @@
 # Progress Tracker
 
-One shared codebase, two separately installed editions: **MedStock — Drug Store** and **AgroStock — Agro-Chemicals**. Products (Task 14) and stock (Task 15) are saved in each installation's MySQL database through the local API. Backups (Task 16) are encrypted, verified, scheduled daily and copied to a USB drive. Sales and reports still work on session data until their own milestones.
+One shared codebase, three separately installed editions: **MedStock — Drug Store**, **AgroStock — Agro-Chemicals** and **MartStock — Supermarket**. Every installation keeps its records in its own **SQLite** database file (since 2026-11-28; MySQL before), through the local API. Backups are encrypted, verified, scheduled daily, copied to a USB drive and to Google Drive.
 
-Last updated: 2026-11-19 (packaging readiness)
+Last updated: 2026-11-28 (SQLite as the primary offline database)
 
 ## Status
 
@@ -26,9 +26,149 @@ Last updated: 2026-11-19 (packaging readiness)
 | 17 | Batch management and expiry tracking (batch API, expiry monitoring, FEFO allocator, screens on real data) | Both | Done, awaiting review (live screen walk-through not run) |
 | 18 | Point-of-sale sales saved to the database (checkout API, idempotent, FEFO batches, Cash/MoMo, sales history API) | Both | Done, awaiting review (live till walk-through not run) |
 | 19 | Dashboard, reports and financial analytics on the database | Both | Done, awaiting review (live screen walk-through not run) |
-| 20 | Packaging readiness: installers, the app's own MySQL, automatic updates with rollback, shop settings in the database | Both | Done, awaiting review (installers built; not yet installed on a clean shop PC) |
+| 19b | Packaging readiness: installers, the app's own MySQL, automatic updates with rollback, shop settings in the database | Both | Done, awaiting review (installers built; not yet installed on a clean shop PC) |
+| 20 | Network monitoring and automatic Google Drive backup synchronisation | Both | Done, awaiting review (tested with stand-ins for Google and the internet; not yet with a real Google account) |
+| S1 | Supermarket edition: analysis and plan ([overview](SUPERMARKET_OVERVIEW.md), [requirements](SUPERMARKET_REQUIREMENTS.md), [architecture](SUPERMARKET_ARCHITECTURE.md), [build plan](SUPERMARKET_BUILD_PLAN.md)) | Supermarket | Documentation done; D1 to D5 decided (MartStock, multiple cashiers, VAT and levies), D6 open |
+| S-Step 1 | Supermarket edition plumbing: MartStock as a third edition everywhere (database, API, main, installer, window) | Supermarket | Done, awaiting review |
+| S-Task 2 | Product photos everywhere products appear, and inside backups (plan Steps 4 and 5) | Supermarket | Done, awaiting review |
+| Brand | Chorvex POS official logo and mark everywhere: branded installer, program and taskbar icon, sidebar, start-up window, sign-in screens, Settings → About, publisher name | All | Done, awaiting review |
+| DB | **SQLite as the primary offline database** for all three editions: Prisma on SQLite (WAL, foreign keys, busy timeout, one connection), SQL rewritten for SQLite, backups as encrypted SQLite copies (format 3), restore by SQLite's online backup, migrations applied by the app with a copy first, no MySQL in the installers, MySQL data brought across and verified, installation identity for future sync ([DATABASE.md](DATABASE.md), [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md)) | All | Done 2026-11-28, awaiting review |
+| Fix | **Installed apps could not start** (`Cannot find package @prisma/client`): electron-builder left the API's Prisma client out of every installer. Fixed by `scripts/after-pack.cjs` (copies it, fails the build if missing). Verified by starting a build placed outside the repository | All | Fixed 2026-11-28, awaiting review |
 
-## Task 20 — Packaging readiness (2026-11-19)
+## SQLite as the primary offline database (2026-11-28)
+
+Design: [DATABASE.md](DATABASE.md). Future synchronisation (design only): [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md).
+Backups: [BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md). Installed app: [PACKAGING_AND_DEPLOYMENT.md](PACKAGING_AND_DEPLOYMENT.md).
+
+- **Database:** one SQLite file per installation (`drug-store.db`, `agro-chemicals.db`, `supermarket.db`) in the edition's data folder. WAL, `synchronous=FULL`, foreign keys on, 15 s busy timeout, Prisma over one connection (transactions run one after another).
+- **Schema:** provider `sqlite`; one baseline migration with every table, index, 29 CHECK rules and 9 case-insensitive columns (`make-sqlite-baseline.mjs`); audit ids `Int` (SQLite's row number); new `installation` row (database and device identity). The 7 MySQL migrations and schema are archived in `packages/database/mysql-legacy/`.
+- **API changes, behaviour kept:** row locks (`FOR UPDATE`) replaced by serialized transactions; busy/locked retried; `ON DUPLICATE KEY` → `ON CONFLICT`; dates compared as numbers; report grouping with `date()/strftime`; money aggregates cast to REAL and rounded on reading; `LIKE … ESCAPE`; literal `%`/`_` search kept; MySQL's case-insensitive comparisons kept with `COLLATE NOCASE`.
+- **Migrations:** applied by the app's own runner (`migrate.ts`, node:sqlite): copy kept first (`pre-update`), one transaction per migration, foreign keys checked before commit; exit codes 3/4 as before.
+- **Backups (format 3):** a consistent `VACUUM INTO` copy, checked (integrity, foreign keys, tables, edition, stock) and then encrypted with the photos, and read back byte for byte. Restore decrypts to its own file, migrates and checks it there, then copies it into the live database with SQLite's online backup (atomic; no file renamed), keeping a plain copy of the previous data for rollback. MySQL-era backups (formats 1 and 2) are recognised and refused with the way forward. No scratch database or MySQL tools are needed.
+- **Installed app:** no MySQL server (removed: `embedded-mysql.ts`, `prepare-mysql.mjs`, `resources/mysql`); main passes the file path; the API creates/updates the file. An app that finds MySQL-version records without a SQLite file refuses to start empty records over them.
+- **MySQL data brought across** with the new migration tool (`npm run db:import-mysql`; reads MySQL only; one transaction; verified row by row, relationships, stock and money): `drug_store_db` → `apps/api/data/drug-store.db`, `agro_chemicals_db` → `apps/api/data/agro-chemicals.db`, and the MartStock trial (from a copy of its embedded MySQL data) → `%APPDATA%\MartStock\database\supermarket.db`. All three VERIFIED; MySQL unchanged (row counts re-checked); mysqldump safety copies kept outside the repository.
+- **Screens:** unchanged, except three messages that told the owner to check "the MySQL service" (sign-in problem screen, Settings → About, Backup tools warning).
+
+### Verified (actually run)
+
+- **Tests:** API 290 (19 files), desktop 389 (42 files) and shared 5, all passing on SQLite (the full API suite was run five times in all; see the final report about one earlier stalled restore). Every database test now runs (each test file gets new SQLite files made with the shipped migrations); none is skipped. Typecheck passes (API, desktop node and web).
+- **New SQLite tests (15, all three editions):** fresh database with every table, edition claim and identity; WAL, foreign keys, busy timeout, synchronous FULL; data kept after restart; foreign keys and CHECKs enforced; case-insensitive batch numbers and search; integrity check finds an orphan record and damaged pages; 40 reads during sales; the last units sold by many tills at once (never oversold, receipts unique); a sale that waits 1.5 s for another program's lock and completes; busy errors retried, rule errors not; a writer killed in the middle of a sale (nothing half-done after restart); a backup taken while selling (consistent, restore-tested).
+- **Migrations (7):** new file created with WAL; update applies only the new migration and keeps a copy; copies pruned per database; a failed migration leaves the file exactly as it was; a migration leaving broken references is rolled back; an unopenable file is reported.
+- **Backups (18 + 24 Drive + photos):** every earlier backup scenario (A–F), now on SQLite, including restore on a replacement computer and an older backup brought up to a newer schema while restoring.
+- **Installers:** all three rebuilt (about 120 MB each, about 25 MB smaller; no MySQL inside) and started from copies outside the repository on new data folders: each created its SQLite file, opened with the database connected, closed cleanly, reopened the same file after a restart, and refused to start over MySQL-version records (leaving them untouched and creating no file). The packed MartStock opened a copy of the converted trial records (owner recognised).
+
+### Not done (by decision or still open)
+- Online synchronisation, the outbox table and the central MySQL database (designed only).
+- Accents in names now matter for matching (MySQL ignored them; SQLite's NOCASE covers A–Z only).
+- The installed apps have not yet been tried on a clean shop PC.
+
+## Supermarket Step 1 — MartStock as a third edition (2026-11-19)
+
+Plan: [SUPERMARKET_BUILD_PLAN.md](SUPERMARKET_BUILD_PLAN.md). Only the plumbing: MartStock runs on the existing platform with shared product fields. Categories, units, images, discounts and the new till are later steps.
+
+- **Database:** `Edition` gains `SUPERMARKET` (migration `20261119200000_supermarket_edition`, one additive `ALTER … ENUM`). The database claim keeps all three editions apart.
+- **Shared:** `BusinessEdition` and `BusinessEditionSetting` gain `supermarket`; `BUSINESS_EDITION=supermarket` is accepted, and `editionFromSetting` is a map.
+- **API:**
+  - a Supermarket product schema (shared fields only, its own units), with product schemas and editable fields looked up per edition;
+  - receipts `SM-000001`;
+  - backups under `<root>/supermarket`, and a Drive folder "Supermarket";
+  - edition names in restore messages;
+  - `checkDatabase` (restore checks) takes any edition. This was a hidden two-edition type the compiler found.
+- **Electron main:** one table per edition (`main/editions.ts`): data folder `%APPDATA%\MartStock`, title "MartStock | Supermarket", database `supermarket_db`.
+- **Installer:** `npm run package:super`, giving "MartStock Supermarket Setup <version>.exe" (appId `gh.localbusiness.martstock`). An unknown edition now stops the build instead of quietly building the Drug Store.
+- **Window:** the MartStock profile, Supermarket units, new products start without batch tracking, a basket mark and a provisional blue palette.
+- **Two-way checks made explicit:** the product form, filter, list request and batch details no longer fall into Drug Store or Agro paths for MartStock.
+
+### Verified (actually run)
+- **Totals:** `npm test` with three test databases gives 268 API, 365 desktop and 5 shared tests, all passing. Typecheck and lint pass. Existing Drug Store and Agro-Chemicals tests are unchanged and pass.
+- **Migration:** applied to all three test databases. `prisma migrate diff` finds no difference.
+- **New tests (18):**
+  - **Supermarket product rules (6):** units, other editions' fields refused, editable fields, filters.
+  - **Database claim (1):** MartStock and the other editions refuse each other's databases, in both directions.
+  - **MartStock flow (4), on its own database:** the claim, products, receiving and a sale numbered `SM-000001` with exact stock and cost, and a backup with the Supermarket edition that passes a full restore test.
+  - **Window (5).**
+  - **Main edition table (2).**
+- **Installer configuration:** checked for MartStock and for an unknown edition. The icon was rendered and checked; the existing icons are unchanged.
+
+## Supermarket Task 2 — Product photos and photos in backups (2026-11-22)
+
+Design: [SUPERMARKET_ARCHITECTURE.md §6](SUPERMARKET_ARCHITECTURE.md#6-images-and-backups-built-supermarket-task-2). Security: [SECURITY.md](SECURITY.md#product-photos-supermarket-task-2). Backups: [BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md#product-photos-in-backups-format-2-supermarket-task-2).
+
+- **Choosing and storing:** choose, preview, replace, remove, or cancel before saving, on the product form. JPEG, PNG or WebP up to 5 MB, judged by content. Stored as 1200 px and 320 px copies in `uploads/products`, with names and details in `products.image*`.
+- **Where photos show:**
+  - a grid view (the default, with photo, name, barcode or SKU, price per unit, stock and an Edit action), and a table view with thumbnails;
+  - the product details page;
+  - the till's photo catalogue, using thumbnails only (clicking adds, scanning and search work as before);
+  - cart lines;
+  - sales history and sale details.
+- **Serving:** through `pos-image:`, from the photo folder only.
+- **Backups:** format 2 carries the photos inside the encrypted file; they are verified everywhere and restored with the database.
+- **Not built yet:** categories, so cards and the till have no category to show or filter by. They arrive with categories (plan Step 2).
+
+**Bugs found and fixed while testing:**
+- **Photos kept the app running:** the hidden photo decoder counted as an open window, so closing the app left it (and its MySQL) running and blocked the next start. The decoder now closes with the main window.
+- **A crash left MySQL running:** a crash or forced close left MySQL running and the records locked, so the next start failed. Start-up now finds this app's own leftover server (by its command line and data folder), stops it cleanly, and only force-stops it if it doesn't answer. Found on this PC after the MartStock opened on 19 November kept its MySQL running.
+- **Photos visible from anywhere on the computer:** the page's content policy allowed any picture on the computer to be shown (`'self'` under `file://`). Tightened to `data: pos-image:`.
+
+### Verified (actually run)
+
+- **Totals:** `npm test` with three test databases gives 275+ API, 380+ desktop and 5 shared tests, all passing (see the final report for exact counts). Typecheck and lint pass.
+- **Photo store (12):** type by content (a renamed text file is refused, a PNG called .jpg is stored as PNG), sizes read from headers, oversized and enormous pictures refused, 1200 and 320 px fits, formats kept, identical pictures stored once, serving limited to photo names, clean-up only of unused files after the grace period.
+- **Photo channels (4):** registered only in the Supermarket edition; token not path; one-time tokens; forged tokens refused; plain messages.
+- **API (2):** names must match the checksum and the type; size limits; owner only; audited. A full MartStock backup and restore round trip on real MySQL: 4 photo files carried, verified, restore-tested, photo folder deleted, restored byte for byte, with products pointing at them again.
+- **Backup format (5):** photos carried and returned byte for byte; empty photo list; a photo changed during a backup refused; a damaged photo or photo list caught; format 1 still read.
+- **Crash recovery (3 unit tests, 8 on the installed app):** a crash leaves MySQL running; the next start stops it cleanly and opens; one server runs; it closes cleanly.
+- **The installed app with real pictures through the real Windows file picker (37 of 37):**
+  - JPEG, PNG and WebP saved; a 3600 px picture stored at 1200 px; 8 files named by checksum;
+  - a fake .jpg and a 5.5 MB file refused with clear messages;
+  - `pos-image:` refuses traversal, other hosts and unknown names; `fetch` and `file:` pictures blocked;
+  - grid, table, details and edit form all show photos; editing keeps the photo;
+  - the till shows thumbnails only; a click and a scanned barcode both add to the cart with thumbnails;
+  - a sale completed while photos were loading;
+  - sales history and sale details show thumbnails, with initials for the product without a photo; a missing file shows the placeholder;
+  - backup with 8 photo files passes a restore test; a clean close ends every process; photos remain after a restart;
+  - the photo folder was deleted, then restored with all 8 files and products shown with photos again;
+  - no secrets in the log.
+
+## Task 20 — Network monitoring and automatic Google Drive synchronisation (2026-11-19)
+
+Design: [ARCHITECTURE.md](ARCHITECTURE.md#network-monitoring-and-automatic-upload-synchronisation-task-20). Security: [SECURITY.md](SECURITY.md#network-monitoring-task-20). Owner-facing behaviour: [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md#4-how-uploads-behave).
+
+Built on Task 16C's queue, resumable upload and duplicate checks; nothing was rebuilt. Added:
+- a network monitor in the API, with a status route;
+- Drive's availability tracked separately from the internet;
+- fuller queue records with a lock, and `paused`/`auth-required` statuses;
+- a checksum check before every upload, and start-up recovery;
+- uploads resuming automatically when the internet returns;
+- the sidebar's internet line now from the monitor, plus a cloud backup line, and more detail in Settings → Backup.
+
+Bug found and fixed: on Windows, a status read at the moment the queue file was replaced made the write fail (`EPERM`), and that upload round stopped.
+
+### Verified (actually run)
+
+- **Totals:** `npm test` with the MySQL test databases gives 257 API, 358 desktop and 5 shared tests, all passing, none skipped. Typecheck and lint pass.
+- **Network monitor (15).**
+  - **States:** start online; start without a network; Wi-Fi without internet; a drop while running, confirmed before it is reported; a return, also confirmed; flickering, with no state change and no event; a burst of checks shares one; a failing check is never "online"; the 30 s and 5 s timers, and `stop()`.
+  - **The real HTTP check, against local servers:** 204, a captive page (200 or 302), a closed port, a silent server (timeout), and no adapter.
+- **Synchronisation (10 new, against fake Google and real MySQL):**
+  - Drive API down while the internet works: backups stay queued, then upload;
+  - expired access: `auth-required`, no retries for hours, one notice; after reconnecting, both upload;
+  - three backups made offline: no request to Google, then all three upload by themselves when the monitor sees the internet;
+  - a drop halfway: `paused` with its session, resumed from byte 4096;
+  - a restart during an upload, and pending backups after a restart: resumed, with no extra backups or uploads;
+  - a missing file, and a checksum mismatch: never uploaded, not retried;
+  - six simultaneous upload requests: one session and one file;
+  - a sale, a receipt lookup and a new product during a slow upload, all in under 3 s, and checkout and receipt lookup offline;
+  - a hanging internet check doesn't hold up the API.
+  - Task 16C's 14 Drive tests still pass, updated for `paused`. The whole file passed 3 runs out of 3 after the Windows fix.
+- **Desktop (13 new):** sidebar internet and cloud wording, including never saying "uploaded" while something waits or fails; Backup card wording.
+- **Live:** the built API, run against a test database on this computer's real internet, reported `online` from Google's check addresses. Without the client secret, the route was refused.
+- **Not done:**
+  - a real Google account;
+  - physically unplugging the network;
+  - a click-through of the installed app's screens.
+
+## Task 19b — Packaging readiness (2026-11-19)
 
 How it works: [ARCHITECTURE.md](ARCHITECTURE.md#build-and-packaging-packaging-readiness). How to build, install and support it: [PACKAGING_AND_DEPLOYMENT.md](PACKAGING_AND_DEPLOYMENT.md).
 
@@ -369,5 +509,5 @@ Details: [BACKEND.md](BACKEND.md).
 9. **Apply the new migrations to the real databases.** After pulling Task 14 and 15, close the app and run `npm run db:migrate:deploy` then `npm run db:check` (for `drug_store_db`, and for `agro_chemicals_db` when that edition is used).
 10. **Decided and closed:** product attributes as edition-specific columns (Task 13); Purchases left out of both editions (Task 13b).
 11. **Backups need two things from the owner:** set the recovery password in Settings, and run the scratch-database GRANT for the app's MySQL account (BACKUP_AND_RECOVERY.md, Part C). Until the password is set, no backups run; without the grant, restore-tests and restores are refused.
-12. **Packaging (Task 20):** done: the installer ships the migrations, its own MySQL and the bundled API. Still to do: code signing, a publisher name in `apps/desktop/package.json`, and a test install on a clean PC.
+12. **Packaging (Task 19b):** done: the installer ships the migrations, its own MySQL and the bundled API. Still to do: code signing, a publisher name in `apps/desktop/package.json`, and a test install on a clean PC.
 13. **Backups in the installed app** need only the recovery password: the app's own MySQL account already has the scratch-database rights (item 11's GRANT applies to development set-ups only).

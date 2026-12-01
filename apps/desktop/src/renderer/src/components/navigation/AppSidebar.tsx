@@ -11,7 +11,7 @@ interface AppSidebarProps {
 }
 
 export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
-  const status = useConnectionStatus();
+  const { connection: status, cloud } = useConnectionStatus();
   return (
     <aside className="app-sidebar">
       <div className="sidebar-top">
@@ -66,6 +66,17 @@ export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
             </span>
           )}
         </div>
+        {cloud && (
+          <div className="sidebar-status" role="status" aria-live="polite" aria-label={`${cloud.title} ${cloud.detail}`} title={collapsed ? `${cloud.title}: ${cloud.detail}` : undefined}>
+            <span className={`status-dot is-${cloud.tone}`} aria-hidden="true" />
+            {!collapsed && (
+              <span className="sidebar-status-copy">
+                <strong>{cloud.title}</strong>
+                {cloud.detail}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </aside>
   );

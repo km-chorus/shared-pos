@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RuntimeStatus } from '@pos/shared-types';
 import { SectionFrame, SettingsCard } from '../components/SectionFrame.js';
+import { ChorvexLogo } from '../../../components/ui/ChorvexLogo.js';
 import { edition } from '../../../edition/edition.js';
 
 /** The version in apps/desktop/package.json, set at build time. */
@@ -11,10 +12,10 @@ export function describeDatabase(status: RuntimeStatus | null | 'checking'): str
   if (status === 'checking') return 'Checking…';
   if (!status || status.api === 'offline') return 'Unknown: the local service is not answering';
   switch (status.database) {
-    case 'connected': return 'Connected (MySQL on this computer). Products, stock, batches and sales are all saved in the database.';
+    case 'connected': return 'Connected (saved on this computer). Products, stock, batches and sales are all saved in the database.';
     case 'not-configured': return 'Not configured: set DATABASE_URL in the .env file';
     case 'edition-mismatch': return 'Refused: this database belongs to the other edition';
-    default: return 'Not available: check that the MySQL service is running';
+    default: return 'Not available: the records file could not be opened. Close other copies of the app and try again';
   }
 }
 
@@ -34,13 +35,14 @@ export function AboutSection() {
     <SectionFrame title="Application information" description={`About this copy of ${edition.appName}.`}>
       <SettingsCard title={edition.appName}>
         <dl className="backup-facts about-facts">
+          <div><dt>Made by</dt><dd className="about-maker"><ChorvexLogo className="about-maker-logo" /></dd></div>
           <div><dt>Application</dt><dd>{edition.appName}</dd></div>
           <div><dt>Edition</dt><dd>{edition.editionLabel}</dd></div>
           <div><dt>Version</dt><dd className="num">{APP_VERSION}</dd></div>
           <div><dt>Environment</dt><dd>{environment}</dd></div>
           <div><dt>Database</dt><dd>{describeDatabase(status)}</dd></div>
           <div><dt>About</dt><dd>{edition.about}</dd></div>
-          <div><dt>Copyright</dt><dd>© {new Date().getFullYear()} {edition.appName}. All rights reserved.</dd></div>
+          <div><dt>Copyright</dt><dd>© {new Date().getFullYear()} Chorvex POS. All rights reserved.</dd></div>
         </dl>
       </SettingsCard>
     </SectionFrame>

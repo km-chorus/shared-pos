@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Download, Plus, RefreshCw } from 'lucide-react';
+import { Download, LayoutGrid, List, Plus, RefreshCw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ProductListResult } from '@pos/shared-types';
 import { InlineNotice } from '../../components/ui/InlineNotice.js';
@@ -7,6 +7,7 @@ import { Pagination } from '../../components/ui/Pagination.js';
 import { plural } from '../../lib/format.js';
 import { ProductFilters, type ProductTab } from './components/ProductFilters.js';
 import { ProductTable } from './components/ProductTable.js';
+import { ProductGrid } from './components/ProductGrid.js';
 import { useInventory } from '../../inventory/InventoryStore.js';
 import { productFromDto, productsApi } from '../../api/productsApi.js';
 import { summarizeStock } from '../../inventory/stock.js';
@@ -27,7 +28,15 @@ import { edition } from '../../edition/edition.js';
 
 const VIEWS: ProductView[] = ['all', 'reorder', 'expiring'];
 const SORT_KEYS: ProductSortKey[] = ['name', 'sku', 'sellingPrice', 'available'];
-const PAGE_SIZE = 12;
+/** Editions with product photos show a photo grid (more cards per page); the others a table. */
+const PHOTOS = edition.features.productImages;
+const PAGE_SIZE = PHOTOS ? 24 : 12;
+type ListView = 'grid' | 'table';
+const VIEW_KEY = `${edition.storagePrefix}.products.view`;
+function savedView(): ListView {
+  if (!PHOTOS) return 'table';
+  try { return localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'grid'; } catch { return 'grid'; }
+}
 /** Wait this long after the last key press before searching the database. */
 const SEARCH_DELAY_MS = 250;
 
@@ -96,7 +105,8 @@ export function ProductListPage() {
     void productsApi.list({
       ...(search.trim() ? { search: search.trim() } : {}),
       status: query.status,
-      ...(query.type ? (edition.features.agroFields ? { productType: query.type } : { classification: query.type }) : {}),
+      ...(query.type && edition.features.agroFields ? { productType: query.type } : {}),
+      ...(query.type && edition.features.medicineFields ? { classification: query.type } : {}),
       sort: query.sortKey === 'available' ? 'name' : query.sortKey,
       direction: query.sortDirection,
       page: query.page,
@@ -157,6 +167,12 @@ export function ProductListPage() {
     store.showNotice('info', `Exported ${plural(all.length, 'product', 'products')}.`);
   };
 
+  const [view, setView] = useState<ListView>(savedView);
+  const chooseView = (next: ListView) => {
+    setView(next);
+    try { localStorage.setItem(VIEW_KEY, next); } catch { /* the choice is a convenience only */ }
+  };
+
   const retry = () => (clientSide ? store.reload() : setAttempt((value) => value + 1));
 
   return (
@@ -164,6 +180,16 @@ export function ProductListPage() {
       <header className="page-head">
         <h1>Products</h1>
         <div className="page-head-actions">
+          {PHOTOS && (
+            <div className="view-switch" role="group" aria-label="Show products as">
+              <button type="button" className={`icon-button${view === 'grid' ? ' is-active' : ''}`} aria-pressed={view === 'grid'} title="Photo grid" onClick={() => chooseView('grid')}>
+                <LayoutGrid size={16} strokeWidth={1.75} aria-hidden="true" /><span className="visually-hidden">Photo grid</span>
+              </button>
+              <button type="button" className={`icon-button${view === 'table' ? ' is-active' : ''}`} aria-pressed={view === 'table'} title="List" onClick={() => chooseView('table')}>
+                <List size={16} strokeWidth={1.75} aria-hidden="true" /><span className="visually-hidden">List</span>
+              </button>
+            </div>
+          )}
           <button className="button" type="button" onClick={exportCsv} disabled={loading || store.status !== 'ready' || total === 0}>
             <Download size={16} strokeWidth={1.75} aria-hidden="true" />
             Export
@@ -188,6 +214,14 @@ export function ProductListPage() {
               Try again
             </button>
           </div>
+        ) : view === 'grid' ? (
+          <ProductGrid
+            rows={rows}
+            loading={loading}
+            skeletonCards={12}
+            emptyReason={loading ? null : catalogueEmpty ? 'none' : rows.length === 0 ? 'no-match' : null}
+            onClearFilters={clearFilters}
+          />
         ) : (
           <ProductTable
             rows={rows}

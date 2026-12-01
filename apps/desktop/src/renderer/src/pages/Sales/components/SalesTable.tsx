@@ -4,6 +4,8 @@ import { formatDateTime, formatGhc } from '../../../lib/format.js';
 import { paymentMethodLabel, type SaleRecord } from '../../../inventory/types.js';
 import { totalQuantity, type SalesSortKey, type SortDirection } from '../utils/salesQuery.js';
 import { SaleStatusBadge } from './SaleStatusBadge.js';
+import { LineThumb } from '../../../components/ui/LineThumb.js';
+import { useInventory } from '../../../inventory/InventoryStore.js';
 
 interface SalesTableProps {
   rows: SaleRecord[];
@@ -34,6 +36,7 @@ export function SalesTable(props: SalesTableProps) {
   const location = useLocation();
   // Details pages link back to this exact view (range, filters, page).
   const from = { from: `${location.pathname}${location.search}` };
+  const store = useInventory();
   return (
     <div className="table-scroll">
       <table className="stock-table sales-table" aria-busy={props.loading}>
@@ -89,6 +92,7 @@ export function SalesTable(props: SalesTableProps) {
               <td className="col-items">
                 {/* The first product truncates; the "+N" count always stays visible. Hover lists every item. */}
                 <span className="items-cell" title={sale.lines.map((line) => `${line.productName} × ${line.quantity}`).join('\n')}>
+                  {sale.lines[0] && <LineThumb product={store.getProduct(sale.lines[0].productId)} name={sale.lines[0].productName} />}
                   <span className="truncate">{sale.lines[0]?.productName ?? 'No items'}</span>
                   {sale.lines.length > 1 && <span className="items-more num" aria-label={`and ${sale.lines.length - 1} more`}>+{sale.lines.length - 1}</span>}
                 </span>

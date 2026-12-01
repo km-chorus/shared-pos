@@ -4,7 +4,7 @@ import request from 'supertest';
 import { createDatabaseClient, Prisma } from '@pos/database';
 import { createApp } from './app.js';
 import { createDatabaseGateway } from './database/database.js';
-import { clientHeaders, memoryLogger, testConfig } from './test/helpers.js';
+import { clientHeaders, memoryLogger, testConfig, isTestDatabaseUrl } from './test/helpers.js';
 
 /**
  * Dashboard and reports against real MySQL databases, with sales made through the real checkout on
@@ -12,7 +12,7 @@ import { clientHeaders, memoryLogger, testConfig } from './test/helpers.js';
  * TEST_AGRO_DATABASE_URL point at migrated throwaway databases whose names contain "test".
  */
 const urls = { drug: process.env.TEST_DATABASE_URL?.trim() ?? '', agro: process.env.TEST_AGRO_DATABASE_URL?.trim() ?? '' };
-const usable = (url: string) => url.startsWith('mysql://') && /test/i.test(decodeURIComponent(new URL(url).pathname));
+const usable = (url: string) => isTestDatabaseUrl(url);
 
 // Business date "today": Wednesday 2026-11-18 (Africa/Accra, UTC+0).
 const clock = { now: new Date('2026-11-18T12:00:00.000Z') };

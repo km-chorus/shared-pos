@@ -5,6 +5,7 @@ import { formatGhc } from '../../../lib/format.js';
 import type { ProductListItem, ProductSortKey, SortDirection } from '../utils/productQuery.js';
 import { unitLabel } from '../../../inventory/stock.js';
 import { agroSummary } from '../../../inventory/packaging.js';
+import { LineThumb } from '../../../components/ui/LineThumb.js';
 
 interface ProductTableProps {
   rows: ProductListItem[];
@@ -99,11 +100,16 @@ export function ProductTable(props: ProductTableProps) {
           return (
             <tr key={product.id} className={`product-row${inactive ? ' is-inactive' : ''}`} onClick={(event) => open(event, product.id)}>
               <td className="col-name">
+                <div className="name-with-thumb">
+                <LineThumb product={product} name={product.name} />
+                <div className="name-stack">
                 <div className="name-line">
                   <Link className="product-link" to={`/products/${product.id}`}>{product.name}</Link>
                   {inactive && <span className="tag">Inactive</span>}
                 </div>
                 {detailLine(item) && <span className="cell-sub">{detailLine(item)}</span>}
+                </div>
+                </div>
               </td>
               <td className="col-sku"><span className="num code-text">{product.sku}</span></td>
               <td className="col-price is-end num">{formatGhc(product.sellingPrice)}</td>

@@ -45,7 +45,9 @@ export type TaxSetting = keyof typeof TAX_SETTINGS;
 export const UNITS_OF_MEASURE = ['Pack', 'Box', 'Bottle', 'Strip', 'Sachet', 'Tube', 'Piece', 'Vial'] as const;
 /** Units an Agro-Chemicals product is counted in: each is one package as sold. */
 export const AGRO_UNITS_OF_MEASURE = ['Bottle', 'Jerrycan', 'Bag', 'Sachet', 'Packet', 'Tin', 'Carton', 'Drum', 'Piece'] as const;
-export type UnitOfMeasure = (typeof UNITS_OF_MEASURE)[number] | (typeof AGRO_UNITS_OF_MEASURE)[number];
+/** Supermarket (MartStock): the unit stock is counted in. Same list as the API's SUPERMARKET_UNITS. */
+export const SUPERMARKET_UNITS_OF_MEASURE = ['Piece', 'Pack', 'Bottle', 'Can', 'Box', 'Carton', 'Bag', 'Sachet', 'Packet', 'Tin', 'Jar', 'Tube', 'Roll', 'Loaf', 'Dozen'] as const;
+export type UnitOfMeasure = (typeof UNITS_OF_MEASURE)[number] | (typeof AGRO_UNITS_OF_MEASURE)[number] | (typeof SUPERMARKET_UNITS_OF_MEASURE)[number];
 
 export interface Product {
   id: string;
@@ -55,8 +57,9 @@ export interface Product {
   genericName: string | null;
   manufacturer: string | null;
   description: string | null;
-  /** A data URL kept in memory only; files are not stored until the backend exists. */
-  imageDataUrl: string | null;
+  /** The product photo (Supermarket edition): pos-image: addresses served by Electron main, or null. */
+  imageUrl: string | null;
+  thumbUrl: string | null;
 
   dosageStrength: string | null;
   dosageForm: DosageForm | null;

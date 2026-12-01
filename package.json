@@ -1,6 +1,6 @@
 {
   "name": "dual-business-pos",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -21,10 +21,12 @@
     "dev:api": "npm run build:workspace-packages && npm run dev --workspace @pos/api",
     "dev:desktop": "npm run dev --workspace @pos/desktop",
     "db:migrate:dev": "npm run migrate:dev --workspace @pos/database",
-    "db:migrate:deploy": "npm run migrate:deploy --workspace @pos/database",
-    "db:migrate:status": "npm run migrate:status --workspace @pos/database",
+    "db:migrate:deploy": "npm run build:workspace-packages && npm run db:migrate --workspace @pos/api",
+    "db:migrate:status": "npm run db:check",
     "db:check": "npm run build:workspace-packages && npm run db:check --workspace @pos/api",
-    "owner:setup": "npm run build:workspace-packages && npm run owner:setup --workspace @pos/api"
+    "owner:setup": "npm run build:workspace-packages && npm run owner:setup --workspace @pos/api",
+    "db:generate:mysql-legacy": "npm run generate:mysql-legacy --workspace @pos/database",
+    "db:import-mysql": "npm run build:workspace-packages && npm run db:import-mysql --workspace @pos/api --"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

@@ -6,11 +6,17 @@ import type { BusinessEdition } from '@pos/shared-types';
  * Error messages name the setting but never repeat its value, so a mistyped secret is never printed.
  */
 
-export const editionSettingSchema = z.enum(['drug_store', 'agro_chemicals']);
+export const editionSettingSchema = z.enum(['drug_store', 'agro_chemicals', 'supermarket']);
 
 /** BUSINESS_EDITION as written in .env, to the id the code uses. */
+export const EDITION_FROM_SETTING: Record<z.infer<typeof editionSettingSchema>, BusinessEdition> = {
+  drug_store: 'drug-store',
+  agro_chemicals: 'agro-chemicals',
+  supermarket: 'supermarket',
+};
+
 export function editionFromSetting(setting: z.infer<typeof editionSettingSchema>): BusinessEdition {
-  return setting === 'drug_store' ? 'drug-store' : 'agro-chemicals';
+  return EDITION_FROM_SETTING[setting];
 }
 
 export const emptyQuerySchema = z.object({}).strict();
@@ -19,17 +25,15 @@ const blankToUndefined = (value: unknown) => (typeof value === 'string' && value
 
 const databaseUrlSchema = z.preprocess(
   blankToUndefined,
+  // The SQLite database file, as a file: URL (file:./data/drug-store.db or an absolute path). A relative path is
+  // resolved by the API against its working folder. MySQL is no longer used (see docs/DATABASE.md).
   z
     .string()
-    .url()
-    .refine((value) => value.startsWith('mysql://'), { message: 'DATABASE_URL must use the mysql:// protocol' })
-    .refine((value) => {
-      try {
-        return new URL(value).pathname.length > 1;
-      } catch {
-        return false;
-      }
-    }, { message: 'DATABASE_URL must name a database, for example /drug_store_db' })
+    .trim()
+    .max(1024)
+    .refine((value) => !/^mysql:/i.test(value), { message: 'DATABASE_URL is a MySQL address. The POS now uses a SQLite file: set DATABASE_URL="file:./data/drug-store.db" (docs/DATABASE.md explains how to bring MySQL data across).' })
+    .refine((value) => value.startsWith('file:'), { message: 'DATABASE_URL must be a SQLite file: URL, for example file:./data/drug-store.db' })
+    .refine((value) => value.slice('file:'.length).split('?')[0]!.replace(/^\/\//, '').trim().length > 0, { message: 'DATABASE_URL must name the database file, for example file:./data/drug-store.db' })
     .optional(),
 );
 
@@ -48,19 +52,19 @@ export const runtimeEnvironmentSchema = z.object({
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(24 * 60).default(120),
   /** Sign the owner out after this many hours whatever the activity. */
   SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(72).default(12),
-  /** Where backups are kept. Default: %APPDATA%MedStock-AgroStockackups (outside the app, its data and MySQL's data). */
+  /** Where backups are kept. Default: %APPDATA%MedStock-AgroStockackups (outside the app and its database). */
   BACKUP_ROOT: z.preprocess(blankToUndefined, z.string().min(3).max(260).optional()),
-  /** Folder holding mysqldump.exe and mysql.exe. Default: found on PATH or under C:Program FilesMySQL. */
-  MYSQL_BIN_DIR: z.preprocess(blankToUndefined, z.string().min(3).max(260).optional()),
+  /** Folder of product photos (Supermarket edition), set by the desktop app. Backups include the photos found here. */
+  PRODUCT_IMAGES_DIR: z.preprocess(blankToUndefined, z.string().min(3).max(260).optional()),
   /** Folder of the Prisma migrations shipped with the app (used to bring a restored older backup up to date). */
   MIGRATIONS_DIR: z.preprocess(blankToUndefined, z.string().min(3).max(260).optional()),
   /**
-   * Apply the shipped database migrations at start-up (the packaged app, with its own MySQL). Off by default:
+   * Apply the shipped database migrations at start-up (the packaged app). Off by default:
    * during development migrations are run by hand with `npm run db:migrate:deploy`.
    */
   AUTO_MIGRATE: z.preprocess(blankToUndefined, z.enum(['0', '1', 'false', 'true']).default('0').transform((value) => value === '1' || value === 'true')),
   /** Recorded in each backup's manifest. */
-  APP_VERSION: z.preprocess(blankToUndefined, z.string().max(40).default('0.1.0')),
+  APP_VERSION: z.preprocess(blankToUndefined, z.string().max(40).default('0.2.0')),
   /** Google OAuth client for the Drive backup (a "Desktop app" client from the owner's Google Cloud project). */
   GOOGLE_OAUTH_CLIENT_ID: z.preprocess(blankToUndefined, z.string().regex(/^[\w.-]+\.apps\.googleusercontent\.com$/, 'GOOGLE_OAUTH_CLIENT_ID must be an OAuth client id ending in .apps.googleusercontent.com').optional()),
   /** Google issues a secret even for Desktop clients; Google treats it as non-confidential, but keep it out of source control. */

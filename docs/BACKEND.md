@@ -1,6 +1,6 @@
 # Backend Foundation (Task 13)
 
-The local backend shared by both editions: an Express API on 127.0.0.1, MySQL 8 through Prisma, Zod validation, Pino structured logs and owner authentication. Business APIs (products, stock, batches, POS, sales, reports, backup) come in later milestones and build on what is described here.
+The local backend shared by both editions: an Express API on 127.0.0.1, SQLite through Prisma (one database file per installation, see [DATABASE.md](DATABASE.md)), Zod validation, Pino structured logs and owner authentication. Business APIs (products, stock, batches, POS, sales, reports, backup) come in later milestones and build on what is described here.
 
 ## 1. Architecture
 
@@ -11,7 +11,7 @@ React renderer ── window.pos (preload, fixed functions) ── IPC ──▶
                                     Express API (utility process, 127.0.0.1:API_PORT, /api/v1)
                                                                   │  Prisma
                                                                   ▼
-                                    MySQL 8: drug_store_db  or  agro_chemicals_db
+                                    SQLite file: drug-store.db, agro-chemicals.db or supermarket.db
 ```
 
 Request pipeline (`apps/api/src/app.ts`), in order:
@@ -55,7 +55,7 @@ Validated at start-up by `packages/shared-validation` (`runtimeEnvironmentSchema
 | Variable | Rule |
 | --- | --- |
 | `BUSINESS_EDITION` | `drug_store` or `agro_chemicals` (required) |
-| `DATABASE_URL` | `mysql://` URL that names a database; blank means "not configured" |
+| `DATABASE_URL` | `file:` URL of the SQLite database file (relative paths from `apps/api`); a `mysql://` address is refused with the way forward; blank means "not configured" |
 | `API_PORT` | default 4317 |
 | `NODE_ENV`, `LOG_LEVEL` | defaults `development`, `info` |
 | `API_CLIENT_SECRET` | optional, 32+ characters; the desktop app generates one per launch |
@@ -77,7 +77,7 @@ Schema: `packages/database/prisma/schema.prisma`; first migration: `prisma/migra
 - **Sales:** `sales` (receipt number unique, `clientRequestId` unique for idempotent retries), `sale_items` (name, SKU and package size as sold), `sale_item_allocations` (which batch each unit came from and its cost, giving exact COGS), `payments` (`CASH` or `MOMO` only; one row per method per sale; a MoMo reference is unique).
 - **Owner and sessions:** `users` with a unique `owner_slot` so there can only ever be one owner; `sessions` store only the SHA-256 of the token.
 - **Audit:** `audit_logs` records sign-in, setup and logout outcomes now; stock and sales actions will use it later.
-- **CHECK constraints** (added by hand to the migration; Prisma cannot express them): 22 rules, including non-negative prices and a selling price above zero, expiry tracking only with batch tracking, batch remaining never below zero (Task 15 relaxed the original "at most what was received", so a count can find extra units), expiry after manufacture, `total = subtotal − discount` on sales, positive quantities and payments, and consistent movement direction and balances. Task 15 added: each movement type has its direction, every adjustment has a category and a reason, a delivery unit cost is not negative. They were checked against MySQL with inserts that must fail.
+- **CHECK constraints** (added by hand to the migration; Prisma cannot express them): 22 rules, including non-negative prices and a selling price above zero, expiry tracking only with batch tracking, batch remaining never below zero (Task 15 relaxed the original "at most what was received", so a count can find extra units), expiry after manufacture, `total = subtotal − discount` on sales, positive quantities and payments, and consistent movement direction and balances. Task 15 added: each movement type has its direction, every adjustment has a category and a reason, a delivery unit cost is not negative. They were checked against MySQL with inserts that must fail; on SQLite they are written into each table's CREATE TABLE (29 rules with the installation row), and tests check that violations fail.
 - **Not modelled**, as instructed: suppliers, purchases, expenses, staff user management.
 
 ## 4. Transactions and concurrency
@@ -87,7 +87,7 @@ Built for stock in Task 15 (section 11); the point of sale (Task 17) will use th
 - Every operation that changes stock runs in one `prisma.$transaction` at READ COMMITTED isolation.
 - It first locks the rows of the products it touches with `SELECT … FROM products WHERE id IN (…) ORDER BY id FOR UPDATE`. Locking in id order means two operations never wait on each other in a circle. Every later read in the transaction sees the latest committed data, so the rules (no negative stock, no expired stock received) are checked against current numbers, not a stale snapshot.
 - The stock record change and its movement are written in the same transaction: both or neither.
-- MySQL deadlock (1213) and lock-wait timeout (1205) errors are retried up to three times.
+- A database busy in another program (`SQLITE_BUSY`, "database is locked", Prisma P2028/P2034) is retried up to three times; stock operations run one at a time over the API's single connection (see DATABASE.md).
 - Reference numbers (GRN-0001, ADJ-0001) come from `document_counters`: one row per series, incremented and read inside the transaction, so the row stays locked until commit. Numbers are never duplicated, and a rolled-back operation does not use one up.
 - CHECK constraints are the last line of defence: stock records can't go below zero, movement balances must add up, each movement type has its direction, and adjustments have a reason.
 - **Planned for selling (Task 17):** lock the product, read its sellable stock records in earliest-expiry-first order (the `[productId, expiryDate]` index serves this), allocate across them, write `sale_item_allocations` and one `SALE` movement per record, then the payments. A shortfall rolls the whole sale back. The sale's `clientRequestId` makes a retried checkout find the existing sale instead of selling twice.
@@ -131,7 +131,7 @@ All Prisma commands go through `packages/database/scripts/prisma.mjs`, which loa
 
 - `npm test` runs everything. Database tests run when `TEST_DATABASE_URL` (Drug Store) and `TEST_AGRO_DATABASE_URL` (Agro-Chemicals) point at migrated throwaway databases whose names contain `test`; they delete those databases' data. Without the variables those tests are skipped and reported as skipped. Test files run one at a time because they share the databases.
 - **API (`apps/api`):** envelopes, errors, the local client guard, rate limiting, passwords, tokens, log redaction and configuration. Database tests cover sign-in and sessions, the edition guard and constraints, the product API (both editions, 16 required behaviours) and inventory: receiving, adjustments, overview, low and out of stock, history, a forced mid-transaction failure, and parallel operations on one product.
-- **Desktop (`apps/desktop`):** Electron security settings, the preload channel list, IPC sender checks, the auth, product and inventory bridges, renderer mapping, and `src/integration/*`. Those integration tests run the renderer's own API modules through main's real bridges against the real API and MySQL, for both editions.
+- **Desktop (`apps/desktop`):** Electron security settings, the preload channel list, IPC sender checks, the auth, product and inventory bridges, renderer mapping, and `src/integration/*`. Those integration tests run the renderer's own API modules through main's real bridges against the real API and SQLite, for both editions.
 
 ## 9. Known limitations
 
@@ -139,8 +139,7 @@ All Prisma commands go through `packages/database/scripts/prisma.mjs`, which loa
 - No change-password or password-recovery endpoint yet. One owner account only; no staff accounts (as specified).
 - The rate limit is in memory (resets on restart); the per-account lock-out is stored.
 - The client secret protects against other local programs that don't know it; a program running as the same Windows user could read the API process's environment. Protection from local malware is out of scope.
-- MySQL account provisioning, the installer and backups are not built. Use a dedicated MySQL account limited to the edition's database, not `root`.
-- Movement history is immutable through the application (no update or delete route, corrections are new movements). It isn't locked against someone with direct database access: database triggers would need privileges the app's MySQL account doesn't have when binary logging is on.
+- Movement history is immutable through the application (no update or delete route, corrections are new movements). It isn't locked against someone with direct database access: the protection is the application and the immutability test (a database trigger could be added later).
 - "Today" for expiry is the UTC date, which matches Ghana (UTC+0, no daylight saving). Another time zone would need the business time zone setting applied on the server.
 
 ## 10. Products (Task 14)

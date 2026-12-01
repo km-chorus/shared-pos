@@ -5,7 +5,7 @@ import { validate, validated } from '../../http/request-validation.js';
 import { authenticatedOwner, requireOwner } from '../../middleware/authenticate.js';
 import type { AuthService } from '../auth/auth.service.js';
 import type { ProductInput, ProductListQuery } from './product.schemas.js';
-import { productIdParams, productInputSchema, productListQuerySchema, productPatchSchema, productStatusSchema, sellableQuerySchema } from './product.schemas.js';
+import { productIdParams, productImageSchema, productInputSchema, productListQuerySchema, productPatchSchema, productStatusSchema, sellableQuerySchema, type ProductImageBody } from './product.schemas.js';
 import type { ProductService } from './product.service.js';
 
 const requestId = (request: Request) => (typeof request.id === 'string' ? request.id : undefined);
@@ -29,6 +29,9 @@ export function createProductRouter(products: ProductService, auth: AuthService,
     sendSuccess(response, await products.sellable(query.search, query.limit), 'Products available for sale');
   });
 
+  // Photo files in use (Electron main removes the others). Before /:id so "image-files" is never read as an id.
+  router.get('/image-files', async (_request, response) => sendSuccess(response, await products.imageFilesInUse(), 'Photo files in use'));
+
   router.post('/', validate({ body: productInputSchema(edition) }), async (request, response) => {
     const created = await products.create(validated<ProductInput & { status: 'active' | 'inactive' }>(response, 'body'), actor(request, response));
     sendSuccess(response, created, 'Product added', 201);
@@ -49,6 +52,16 @@ export function createProductRouter(products: ProductService, auth: AuthService,
     const { status } = validated<{ status: 'active' | 'inactive' }>(response, 'body');
     const updated = await products.setStatus(id, status, actor(request, response));
     sendSuccess(response, updated, status === 'active' ? 'Product activated' : 'Product deactivated');
+  });
+
+  // The photo. Electron main stores the files and then reports them here; the page never sends a path.
+  router.put('/:id/image', validate({ params: productIdParams, body: productImageSchema }), async (request, response) => {
+    const { id } = validated<{ id: string }>(response, 'params');
+    sendSuccess(response, await products.setImage(id, validated<ProductImageBody>(response, 'body'), actor(request, response)), 'Photo saved');
+  });
+  router.delete('/:id/image', validate({ params: productIdParams }), async (request, response) => {
+    const { id } = validated<{ id: string }>(response, 'params');
+    sendSuccess(response, await products.removeImage(id, actor(request, response)), 'Photo removed');
   });
 
   return router;

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import express from 'express';
@@ -10,6 +10,7 @@ import { hashPassword, needsRehash, SCRYPT_PARAMS, verifyPassword } from './modu
 import { hashSessionToken, newSessionToken } from './modules/auth/session-token.js';
 import { loginSchema, setupOwnerSchema } from './modules/auth/auth.schemas.js';
 import { bearerToken } from './middleware/authenticate.js';
+import { loadConfig } from './config/environment.js';
 import { memoryLogger, silentLogger, testConfig } from './test/helpers.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -144,20 +145,34 @@ describe('configuration', () => {
       if ((error as { status?: number }).status === 1) throw new Error('.env is not ignored by Git');
     }
     const example = readFileSync(`${repoRoot}.env.example`, 'utf8');
-    expect(example).toMatch(/DATABASE_URL="mysql:\/\/<user>:<password>@127\.0\.0\.1:3306\/drug_store_db"/);
+    expect(example).toMatch(/^DATABASE_URL="file:\.\/data\/drug-store\.db"$/m);
+    // The MySQL source for the migration tool is a placeholder, and commented out.
+    expect(example).toMatch(/^# MYSQL_SOURCE_URL="mysql:\/\/<user>:<password>@127\.0\.0\.1:3306\/drug_store_db"$/m);
+    expect(example).not.toMatch(/^TEST_(AGRO_)?DATABASE_URL=/m);
     expect(example).not.toMatch(/postgres/i);
     expect(example).toMatch(/^BUSINESS_EDITION=drug_store$/m);
   });
 
-  it('refuses a non-MySQL DATABASE_URL and never echoes it', () => {
-    let message = '';
-    try {
-      testConfig({ DATABASE_URL: 'postgresql://user:SuperSecret1@localhost/db' });
-    } catch (error) {
-      message = (error as Error).message;
+  it('refuses a DATABASE_URL that is not a SQLite file (a server address, MySQL included) and never echoes it', () => {
+    for (const url of ['postgresql://user:SuperSecret1@localhost/db', 'mysql://user:SuperSecret1@127.0.0.1:3306/drug_store_db', 'file:']) {
+      let message = '';
+      try {
+        testConfig({ DATABASE_URL: url });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message, url).not.toBe('');
+      expect(message).not.toContain('SuperSecret1');
     }
-    expect(message).not.toBe('');
-    expect(message).not.toContain('SuperSecret1');
+    // A MySQL address gets the way forward.
+    expect(() => testConfig({ DATABASE_URL: 'mysql://u:p@127.0.0.1/drug_store_db' })).toThrow(/SQLite file/);
+  });
+
+  it('takes a relative database file from the API folder and keeps an absolute one', () => {
+    const relative = loadConfig({ BUSINESS_EDITION: 'drug_store', DATABASE_URL: 'file:./data/drug-store.db' }, 'C:\\pos\\apps\\api');
+    expect(relative.DATABASE_URL).toBe('file:C:/pos/apps/api/data/drug-store.db');
+    const absolute = loadConfig({ BUSINESS_EDITION: 'drug_store', DATABASE_URL: 'file:D:/Shop Data/drug-store.db' }, 'C:\\elsewhere');
+    expect(absolute.DATABASE_URL).toBe('file:D:/Shop Data/drug-store.db');
   });
 
   it('refuses a short client secret and unknown editions', () => {
@@ -169,13 +184,13 @@ describe('configuration', () => {
 describe('stock history is append-only', () => {
   it('no application code edits or deletes stock movements, or deletes batches', () => {
     const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'apps/api/src'], { cwd: repoRoot, encoding: 'utf8' })
-      .split(/\r?\n/).filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts') && !file.includes('/test/'));
+      .split(/\r?\n/).filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts') && !file.includes('/test/') && existsSync(`${repoRoot}${file}`));
     expect(files.length).toBeGreaterThan(10);
     for (const file of files) {
       const source = readFileSync(`${repoRoot}${file}`, 'utf8');
       expect(source, file).not.toMatch(/inventoryMovement\.(update|updateMany|delete|deleteMany|upsert)\b/);
       expect(source, file).not.toMatch(/productBatch\.(delete|deleteMany)\b/);
-      expect(source, file).not.toMatch(/(UPDATE|DELETE FROM)\s+`?inventory_movements/i);
+      expect(source, file).not.toMatch(/(UPDATE|DELETE FROM)\s+[`"]?inventory_movements/i);
     }
   });
 });

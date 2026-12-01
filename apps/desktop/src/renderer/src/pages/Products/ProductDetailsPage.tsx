@@ -10,6 +10,8 @@ import { useInventory } from '../../inventory/InventoryStore.js';
 import type { Product } from '../../inventory/types.js';
 import { summarizeStock } from '../../inventory/stock.js';
 import './products.css';
+import { edition } from '../../edition/edition.js';
+import { ProductPhoto } from '../../components/ui/ProductPhoto.js';
 
 export function ProductDetailsPage() {
   const { productId = '' } = useParams();
@@ -92,6 +94,7 @@ export function ProductDetailsPage() {
 
       <div className="details-grid">
         <section className="card facts-card" aria-label="Details">
+          {edition.features.productImages && <div className="details-photo"><ProductPhoto product={product} size="full" /></div>}
           <ProductFacts product={product} />
         </section>
         <ProductStock product={product} stock={summarizeStock(product, batches, store.now)} batches={batches} now={store.now} />

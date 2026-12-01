@@ -13,9 +13,12 @@ const out = join(apiDir, 'bundle');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
+// Two entries, side by side: the API itself, and the worker thread that runs the long SQLite checks
+// (src/database/sqlite-worker.ts; sqlite-file.ts finds it next to server.mjs).
 await build({
-  entryPoints: [join(apiDir, 'dist/server.js')],
-  outfile: join(out, 'server.mjs'),
+  entryPoints: { server: join(apiDir, 'dist/server.js'), 'sqlite-worker': join(apiDir, 'dist/database/sqlite-worker.js') },
+  outdir: out,
+  outExtension: { '.js': '.mjs' },
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -28,8 +31,9 @@ await build({
   logLevel: 'warning',
 });
 
-// Only what the MySQL client needs at run time: no build leftovers, no engines for other databases.
-const skip = /(\.tmp\d*$)|(\.map$)|query_engine_bg\.(postgresql|sqlite|sqlserver|cockroachdb)|wasm-compiler-edge|react-native/;
+// Only what the SQLite client needs at run time: no build leftovers, no engines for other databases. (The app uses
+// Prisma's native engine, query_engine-windows.dll.node, which reads SQLite files directly: no database server.)
+const skip = /(\.tmp\d*$)|(\.map$)|query_engine_bg\.(postgresql|mysql|sqlserver|cockroachdb)|wasm-compiler-edge|react-native/;
 for (const pkg of ['@prisma/client', '.prisma/client']) {
   const from = join(repoRoot, 'node_modules', pkg);
   if (!existsSync(from)) throw new Error(`${pkg} is missing. Run npm run db:generate first.`);
@@ -40,4 +44,5 @@ cpSync(join(repoRoot, 'packages/database/prisma/schema.prisma'), join(out, 'node
 if (!existsSync(join(out, 'node_modules/.prisma/client/query_engine-windows.dll.node'))) {
   throw new Error('The Prisma query engine for Windows was not found. Run npm run db:generate on Windows.');
 }
+for (const file of ['server.mjs', 'sqlite-worker.mjs']) if (!existsSync(join(out, file))) throw new Error(`The API bundle is missing ${file}.`);
 console.log(`API bundled into ${out}`);

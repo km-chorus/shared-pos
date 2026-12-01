@@ -109,7 +109,7 @@ export function createBackupRouter(backups: BackupService, auth: AuthService, cl
 }
 
 /** Paths that keep working while a restore runs: health, backup status and restore progress and recovery. */
-const MAINTENANCE_OPEN = [/^\/api\/v1\/health$/, /^\/api\/v1\/backups\/status$/, /^\/api\/v1\/backups\/restore\/(job|recover)$/, /^\/api\/v1\/auth\/state$/];
+const MAINTENANCE_OPEN = [/^\/api\/v1\/health$/, /^\/api\/v1\/network\/status$/, /^\/api\/v1\/backups\/status$/, /^\/api\/v1\/backups\/restore\/(job|recover)$/, /^\/api\/v1\/auth\/state$/];
 
 /**
  * During a restore, every other request is refused: nothing may read or change data that is being replaced.

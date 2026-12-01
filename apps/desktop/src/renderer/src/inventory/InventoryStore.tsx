@@ -143,6 +143,11 @@ interface InventoryValue extends InventoryState {
   createProduct: (values: ProductFormValues) => Promise<ApiResult<Product>>;
   /** Saves changes. expectedUpdatedAt is the version the form was loaded from; a newer save elsewhere is refused. */
   updateProduct: (id: string, values: ProductFormValues, expectedUpdatedAt: string) => Promise<ApiResult<Product>>;
+  /**
+   * After a save: attaches the photo chosen on the form, or removes the saved one if the owner removed it.
+   * Null when the photo did not change.
+   */
+  saveProductPhoto: (id: string, values: ProductFormValues, before: Product | null) => Promise<ApiResult<Product> | null>;
   setProductStatus: (id: string, status: ProductStatus) => Promise<ApiResult<Product>>;
   /** Fetches one product from the database and refreshes the store's copy. */
   refreshProduct: (id: string) => Promise<ApiResult<Product>>;
@@ -244,6 +249,19 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
     return { ok: true, data: product };
   }, [state.products]);
 
+  const saveProductPhoto = useCallback(async (id: string, values: ProductFormValues, before: Product | null): Promise<ApiResult<Product> | null> => {
+    const result = values.imageToken
+      ? await productsApi.setImage(id, values.imageToken)
+      : values.imageUrl === null && before?.imageUrl
+        ? await productsApi.removeImage(id)
+        : null;
+    if (!result) return null;
+    if (!result.ok) return result;
+    const product = productFromDto(result.data);
+    dispatch({ type: 'upsert', product, activity: { id: `act-${id}-photo-${product.updatedAt}`, productId: id, type: 'updated', at: product.updatedAt, actor: ACTOR, summary: product.imageUrl ? 'Photo saved' : 'Photo removed' } });
+    return { ok: true, data: product };
+  }, []);
+
   const setProductStatus = useCallback(async (id: string, status: ProductStatus): Promise<ApiResult<Product>> => {
     const result = await productsApi.setStatus(id, status);
     if (!result.ok) return result;
@@ -314,9 +332,9 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   }, [state.products, state.batches]);
 
   const value = useMemo<InventoryValue>(() => ({
-    ...state, now, getProduct, reload, createProduct, updateProduct, setProductStatus, refreshProduct, mergeProducts, receiveStock, adjustStock, completeSale,
+    ...state, now, getProduct, reload, createProduct, updateProduct, saveProductPhoto, setProductStatus, refreshProduct, mergeProducts, receiveStock, adjustStock, completeSale,
     showNotice, dismissNotice,
-  }), [state, now, getProduct, reload, createProduct, updateProduct, setProductStatus, refreshProduct, mergeProducts, receiveStock, adjustStock, completeSale,
+  }), [state, now, getProduct, reload, createProduct, updateProduct, saveProductPhoto, setProductStatus, refreshProduct, mergeProducts, receiveStock, adjustStock, completeSale,
     showNotice, dismissNotice]);
 
   return <InventoryContext.Provider value={value}>{children}</InventoryContext.Provider>;

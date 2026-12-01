@@ -106,7 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   // The print dialog opens by itself after every sale; the owner can switch it off in Settings › Sales.
   sales: { defaultPaymentMethod: 'Cash', confirmBeforeComplete: true, printPreference: 'auto' },
-  inventory: { defaultReorderLevel: 10, lowStockAlerts: true, expiryWarningDays: { ...DEFAULT_EXPIRY_WINDOWS }, defaultTrackBatches: true, defaultUnit: edition.defaultUnit },
+  inventory: { defaultReorderLevel: 10, lowStockAlerts: true, expiryWarningDays: { ...DEFAULT_EXPIRY_WINDOWS }, defaultTrackBatches: edition.defaultTrackBatches, defaultUnit: edition.defaultUnit },
   backup: { frequency: 'daily' },
 };
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isoDate, money, positiveMoney, quantity } from '../../validation/common.js';
-import { productInputSchema } from './product.schemas.js';
+import { editableProductFields, productInputSchema, productListQuerySchema } from './product.schemas.js';
 
 const paths = (result: { success: boolean; error?: { issues: { path: (string | number)[] }[] } }) => (result.error?.issues ?? []).map((issue) => issue.path.join('.'));
 
@@ -113,5 +113,48 @@ describe('shared product rules', () => {
     expect(parsed.minimumSellingPrice).toBe('12.50');
     expect(paths(schema.safeParse({ ...base, costPrice: '1.005' }))).toContain('costPrice');
     expect(paths(schema.safeParse({ ...base, sellingPrice: '0' }))).toContain('sellingPrice');
+  });
+});
+
+describe('product input: Supermarket (MartStock)', () => {
+  const schema = productInputSchema('supermarket');
+  const base = { name: 'Milo Chocolate Drink 400g', sku: 'milo 400', barcode: '6001068321007', brand: 'Nestlé', costPrice: '38.00', sellingPrice: '45.00', unit: 'Tin', reorderLevel: 12, trackBatches: false, trackExpiry: false };
+
+  it('accepts a shop product with the shared fields and a Supermarket unit', () => {
+    const result = schema.safeParse(base);
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({ sku: 'MILO-400', brand: 'Nestlé', unit: 'Tin', status: 'active' });
+  });
+
+  it('refuses Drug Store and Agro-Chemicals fields as unknown', () => {
+    for (const extra of [{ genericName: 'x' }, { prescriptionClass: 'otc' }, { productType: 'Seed' }, { packaging: { amount: '1', unit: 'L' } }]) {
+      expect(schema.safeParse({ ...base, ...extra }).success).toBe(false);
+    }
+  });
+
+  it('accepts only its own units', () => {
+    expect(paths(schema.safeParse({ ...base, unit: 'Vial' }))).toContain('unit');
+    expect(paths(schema.safeParse({ ...base, unit: 'Jerrycan' }))).toContain('unit');
+    for (const unit of ['Piece', 'Can', 'Carton', 'Loaf', 'Dozen']) expect(schema.safeParse({ ...base, unit }).success).toBe(true);
+  });
+
+  it('keeps the shared rules (expiry needs batches, minimum stock under the reorder level)', () => {
+    expect(paths(schema.safeParse({ ...base, trackExpiry: true }))).toContain('trackBatches');
+    expect(paths(schema.safeParse({ ...base, minimumStockLevel: 20 }))).toContain('minimumStockLevel');
+  });
+
+  it('lets only its own fields be edited, and has no type or classification filter', () => {
+    const editable = editableProductFields('supermarket');
+    expect(editable.has('brand')).toBe(true);
+    for (const field of ['genericName', 'prescriptionClass', 'productType', 'packaging', 'status']) expect(editable.has(field)).toBe(false);
+    const query = productListQuerySchema('supermarket');
+    expect(query.safeParse({ productType: 'Seed' }).success).toBe(false);
+    expect(query.safeParse({ classification: 'otc' }).success).toBe(false);
+    expect(query.safeParse({ search: 'milo' }).success).toBe(true);
+  });
+
+  it('every edition has its own schema (no edition falls through to another)', () => {
+    expect(productInputSchema('supermarket')).not.toBe(productInputSchema('drug-store'));
+    expect(productInputSchema('supermarket')).not.toBe(productInputSchema('agro-chemicals'));
   });
 });

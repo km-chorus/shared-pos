@@ -1,4 +1,4 @@
-import type { ApiFailure, ProductDto, ProductListParams, ProductListResult } from '@pos/shared-types';
+import type { ApiFailure, ChosenPhoto, ProductDto, ProductListParams, ProductListResult } from '@pos/shared-types';
 import type { EditionProfile } from '../edition/edition.js';
 import { PACKAGING_PRESETS, packagingKey } from '../inventory/packaging.js';
 import type { AgroProductDetails, AgroProductType, DosageForm, Formulation, PackagingUnit, PrescriptionClass, Product, TaxSetting, UnitOfMeasure } from '../inventory/types.js';
@@ -38,7 +38,14 @@ export const productsApi = {
   create: (body: ProductBody) => call<ProductDto>((bridge) => bridge.create(body)),
   update: (id: string, body: ProductBody) => call<ProductDto>((bridge) => bridge.update(id, body)),
   setStatus: (id: string, status: 'active' | 'inactive') => call<ProductDto>((bridge) => bridge.setStatus(id, status)),
+  /** Supermarket edition: the native picker. A cancelled pick is a failure with code CANCELLED. */
+  chooseImage: () => call<ChosenPhoto>((bridge) => bridge.chooseImage()),
+  setImage: (id: string, photoKey: string) => call<ProductDto>((bridge) => bridge.setImage(id, photoKey)),
+  removeImage: (id: string) => call<ProductDto>((bridge) => bridge.removeImage(id)),
 };
+
+/** Photos are shown through Electron main's pos-image: address, by file name only. */
+export const photoUrl = (fileName: string) => `pos-image://img/${encodeURIComponent(fileName)}`;
 
 /** Every product, a page at a time, for the modules that still work from an in-memory catalogue. */
 export async function loadCatalogue(): Promise<ApiResult<{ products: Product[]; truncated: boolean }>> {
@@ -75,7 +82,8 @@ export function productFromDto(dto: ProductDto): Product {
     genericName: dto.genericName,
     manufacturer: dto.manufacturer,
     description: dto.description,
-    imageDataUrl: null,
+    imageUrl: dto.image ? photoUrl(dto.image.fileName) : null,
+    thumbUrl: dto.image ? photoUrl(dto.image.thumbFileName) : null,
     dosageStrength: dto.dosageStrength,
     dosageForm: dto.dosageForm as DosageForm | null,
     packSize: dto.packSize,

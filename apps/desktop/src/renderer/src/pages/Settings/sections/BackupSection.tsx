@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Cloud, CloudDownload, CloudUpload, DatabaseBackup, FileUp, HardDriveDownload, History, KeyRound, RefreshCw, ShieldCheck, TriangleAlert, Usb } from 'lucide-react';
 import type { BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto } from '@pos/shared-types';
-import { cloudApi, cloudIsBusy, cloudStateLabel, cloudUploadLabel, quotaText, uploadPercent } from '../../../api/cloudApi.js';
+import { cloudApi, cloudIsBusy, cloudStateLabel, cloudUploadLabel, driveServiceText, networkText, quotaText, uploadPercent } from '../../../api/cloudApi.js';
 import { ConfirmationDialog } from '../../../components/ui/ConfirmationDialog.js';
 import { Field, Switch, TextInput } from '../../../components/ui/form/FormControls.js';
 import { StatusBadge } from '../../../components/ui/StatusBadge.js';
@@ -79,7 +79,7 @@ export function BackupSection({ onDirtyChange }: { onDirtyChange: (dirty: boolea
     >
       {status.interruptedRestore && <InterruptedRestore status={status} onDone={refresh} onFeedback={setFeedback} />}
       {!status.toolsFound && (
-        <div className="settings-rule is-warning" role="alert"><TriangleAlert size={18} aria-hidden="true" /><p><strong>MySQL's backup tools were not found.</strong> Backups need mysqldump and mysql, which come with MySQL Server 8. Install MySQL Server on this computer, or set MYSQL_BIN_DIR.</p></div>
+        <div className="settings-rule is-warning" role="alert"><TriangleAlert size={18} aria-hidden="true" /><p><strong>Backups can't read the records file.</strong> Close other copies of the app and open Backup again.</p></div>
       )}
 
       <RecoveryPasswordCard status={status} onSaved={refresh} onFeedback={setFeedback} />
@@ -105,7 +105,6 @@ export function BackupSection({ onDirtyChange }: { onDirtyChange: (dirty: boolea
             </button>
           )}
         </div>
-        {status.scratchAvailable === false && <p className="field-hint">Test restores and restores need the MySQL account to be allowed one extra database. See the backup guide (docs/BACKUP_AND_RECOVERY.md), "One-time MySQL setup".</p>}
       </SettingsCard>
 
       <ScheduleCard key={`${status.schedule.time}-${status.schedule.enabled}-${status.retention.daily}-${status.retention.monthly}`} status={status} onDirtyChange={onDirtyChange} onSaved={refresh} onFeedback={setFeedback} />
@@ -294,6 +293,8 @@ function CloudCard({ cloud, loadError, keyReady, onChanged, onFeedback }: { clou
   const badge = cloudStateLabel(cloud);
   const percent = uploadPercent(cloud.progress);
   const quota = quotaText(cloud.quota, formatBytes);
+  const internet = networkText(cloud.network);
+  const service = driveServiceText(cloud.drive);
   const busy = connecting || working !== null;
   return (
     <SettingsCard title="Google Drive (off-site copy)" aside={<StatusBadge tone={badge.tone}>{connecting ? 'Waiting for sign-in' : badge.label}</StatusBadge>}>
@@ -305,7 +306,7 @@ function CloudCard({ cloud, loadError, keyReady, onChanged, onFeedback }: { clou
         <div className="settings-rule" role="note"><Cloud size={18} aria-hidden="true" /><p><strong>Google Drive isn't set up for this installation.</strong> Whoever installed the app needs to add a Google sign-in client first (see docs/GOOGLE_DRIVE_SETUP.md). Local and USB backups work without it.</p></div>
       )}
       {cloud.state === 'reconnect-needed' && (
-        <div className="settings-rule is-warning" role="alert"><TriangleAlert size={18} aria-hidden="true" /><p><strong>Google no longer accepts this app's access.</strong> It was removed from the Google account, the password was changed, or it expired. Uploads are paused; waiting backups are kept and upload after you connect again.</p></div>
+        <div className="settings-rule is-warning" role="alert"><TriangleAlert size={18} aria-hidden="true" /><p><strong>Google no longer accepts this app's access.</strong> It was removed from the Google account, the password was changed, or it expired. Uploads are paused{cloud.authRequired > 0 ? ` (${cloud.authRequired} backup${cloud.authRequired === 1 ? '' : 's'} waiting)` : ''}; waiting backups are kept and upload after you connect again.</p></div>
       )}
       {cloud.state === 'connected' && cloud.lastError?.kind === 'quota' && (
         <div className="settings-rule is-warning" role="alert"><TriangleAlert size={18} aria-hidden="true" /><p><strong>Your Google Drive is full.</strong> Free up space in Google Drive (or buy more storage), then choose Retry failed uploads. Backups on this computer and the USB drive are not affected.</p></div>
@@ -316,8 +317,10 @@ function CloudCard({ cloud, loadError, keyReady, onChanged, onFeedback }: { clou
         <dl className="backup-facts">
           <div><dt>Google account</dt><dd>{cloud.account?.email ?? cloud.account?.name ?? 'Connected (account name not available yet)'}</dd></div>
           <div><dt>Folder</dt><dd>{cloud.folder.path}{cloud.folder.ready ? '' : ' (made with the first upload)'}</dd></div>
+          <div><dt>Internet</dt><dd className={internet.tone === 'warning' ? 'text-warning' : undefined}>{internet.label}</dd></div>
+          <div><dt>Google Drive</dt><dd className={service.tone === 'danger' ? 'text-danger' : service.tone === 'warning' ? 'text-warning' : undefined}>{service.label}</dd></div>
           <div><dt>Last upload</dt><dd>{cloud.lastUploadAt ? formatDateTime(cloud.lastUploadAt) : 'None yet'}</dd></div>
-          <div><dt>Uploads</dt><dd>{cloud.uploaded} on Drive · {cloud.pending} waiting · <span className={cloud.failed > 0 ? 'text-danger' : undefined}>{cloud.failed} failed</span>{cloud.failed > 0 && cloud.nextAttemptAt ? ` (next try ${formatDateTime(cloud.nextAttemptAt)})` : ''}</dd></div>
+          <div><dt>Uploads</dt><dd>{cloud.uploaded} on Drive · {cloud.pending} waiting · <span className={cloud.failed > 0 ? 'text-danger' : undefined}>{cloud.failed} failed</span>{cloud.failed > 0 && cloud.nextAttemptAt ? ` (next try ${formatDateTime(cloud.nextAttemptAt)})` : ''}{cloud.pending > 0 && (cloud.network.state === 'offline' || cloud.network.state === 'connection-error') ? '. They upload by themselves when the internet is back.' : ''}</dd></div>
           {quota && <div><dt>Drive storage</dt><dd>{quota}</dd></div>}
           {cloud.lastError && <div><dt>Last problem</dt><dd className="text-danger">{formatDateTime(cloud.lastError.at)}: {cloud.lastError.message}</dd></div>}
         </dl>

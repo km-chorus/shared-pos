@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@pos/database';
+import { likePattern, sqlDay, toDate } from '../../database/sql.js';
 import type { BatchDetailDto, BatchProductDto, ExpiryBandDto, ExpiryState } from '@pos/shared-types';
 import { receiptReferences, toBatchDto } from '../inventory/inventory.repository.js';
 import { addDays, expiryInfo, unavailableReason } from './expiry.js';
@@ -62,12 +63,10 @@ export async function loadInOrder(db: Db, ids: string[], today: string, warningD
   return batchDetails(db, ids.map((id) => byId.get(id)!).filter(Boolean), today, warningDays);
 }
 
-const like = (term: string) => `%${term.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
-
 /** Sellable stock per product, the same rule as the inventory screens and the allocator. */
 function sellableSum(alias: string, today: string): Prisma.Sql {
   const b = Prisma.raw(alias);
-  return Prisma.sql`COALESCE(SUM(CASE WHEN ${b}.status = 'ACTIVE' AND (${b}.expiryDate IS NULL OR ${b}.expiryDate >= ${today}) THEN ${b}.quantityRemaining ELSE 0 END), 0)`;
+  return Prisma.sql`COALESCE(SUM(CASE WHEN ${b}.status = 'ACTIVE' AND (${b}.expiryDate IS NULL OR ${b}.expiryDate >= ${sqlDay(today)}) THEN ${b}.quantityRemaining ELSE 0 END), 0)`;
 }
 
 /** Active products whose sellable stock is at or below the reorder level. */
@@ -79,9 +78,9 @@ function lowStockProductIds(today: string): Prisma.Sql {
 export function stateCondition(state: ExpiryState, today: string, warningDays: readonly number[]): Prisma.Sql {
   const horizon = addDays(today, Math.max(...warningDays));
   switch (state) {
-    case 'expired': return Prisma.sql`b.expiryDate < ${today}`;
-    case 'expiring': return Prisma.sql`(b.expiryDate >= ${today} AND b.expiryDate <= ${horizon})`;
-    case 'in-date': return Prisma.sql`b.expiryDate > ${horizon}`;
+    case 'expired': return Prisma.sql`b.expiryDate < ${sqlDay(today)}`;
+    case 'expiring': return Prisma.sql`(b.expiryDate >= ${sqlDay(today)} AND b.expiryDate <= ${sqlDay(horizon)})`;
+    case 'in-date': return Prisma.sql`b.expiryDate > ${sqlDay(horizon)}`;
     default: return Prisma.sql`b.expiryDate IS NULL`;
   }
 }
@@ -92,22 +91,25 @@ function listWhere(query: BatchListQuery, today: string, warningDays: readonly n
   if (query.productId) where.push(Prisma.sql`b.productId = ${query.productId}`);
   if (query.status) where.push(Prisma.sql`b.status = ${query.status.toUpperCase()}`);
   if (query.state) where.push(stateCondition(query.state as ExpiryState, today, warningDays));
-  if (query.expiringWithin !== undefined) where.push(Prisma.sql`(b.expiryDate >= ${today} AND b.expiryDate <= ${addDays(today, query.expiringWithin)})`);
+  if (query.expiringWithin !== undefined) where.push(Prisma.sql`(b.expiryDate >= ${sqlDay(today)} AND b.expiryDate <= ${sqlDay(addDays(today, query.expiringWithin))})`);
   if (query.lowStock) where.push(Prisma.sql`b.productId IN (${lowStockProductIds(today)})`);
   if (query.search) {
-    const pattern = like(query.search);
-    where.push(Prisma.sql`(p.name LIKE ${pattern} OR p.genericName LIKE ${pattern} OR p.sku LIKE ${pattern} OR b.batchNumber LIKE ${pattern} OR b.supplierName LIKE ${pattern})`);
+    const pattern = likePattern(query.search);
+    where.push(Prisma.sql`(p.name LIKE ${pattern} ESCAPE '\\' OR p.genericName LIKE ${pattern} ESCAPE '\\' OR p.sku LIKE ${pattern} ESCAPE '\\' OR b.batchNumber LIKE ${pattern} ESCAPE '\\' OR b.supplierName LIKE ${pattern} ESCAPE '\\')`);
   }
-  const day = query.dateField === 'received' ? Prisma.sql`DATE(b.receivedAt)` : Prisma.sql`b.expiryDate`;
-  if (query.from) where.push(Prisma.sql`${day} >= ${query.from}`);
-  if (query.to) where.push(Prisma.sql`${day} <= ${query.to}`);
+  // Received: the day (UTC, as stored) of the date-time, as text. Expiry: a date-only value, compared as the stored number.
+  const received = query.dateField === 'received';
+  const day = received ? Prisma.sql`date(b.receivedAt / 1000, 'unixepoch')` : Prisma.sql`b.expiryDate`;
+  const bound = (value: string) => (received ? value : sqlDay(value));
+  if (query.from) where.push(Prisma.sql`${day} >= ${bound(query.from)}`);
+  if (query.to) where.push(Prisma.sql`${day} <= ${bound(query.to)}`);
   return where.length > 0 ? Prisma.sql`WHERE ${Prisma.join(where, ' AND ')}` : Prisma.empty;
 }
 
 /** Most urgent first: expired, expiring, in date, no expiry date. */
 function stateRank(today: string, warningDays: readonly number[]): Prisma.Sql {
   const horizon = addDays(today, Math.max(...warningDays));
-  return Prisma.sql`CASE WHEN b.expiryDate IS NULL THEN 3 WHEN b.expiryDate < ${today} THEN 0 WHEN b.expiryDate <= ${horizon} THEN 1 ELSE 2 END`;
+  return Prisma.sql`CASE WHEN b.expiryDate IS NULL THEN 3 WHEN b.expiryDate < ${sqlDay(today)} THEN 0 WHEN b.expiryDate <= ${sqlDay(horizon)} THEN 1 ELSE 2 END`;
 }
 
 function listOrder(query: BatchListQuery, today: string, warningDays: readonly number[]): Prisma.Sql {
@@ -149,30 +151,30 @@ interface SummaryRow {
 
 export async function summaryFigures(db: Db, today: string, warningDays: readonly number[]) {
   const horizon = addDays(today, Math.max(...warningDays));
-  const sellable = Prisma.sql`(b.status = 'ACTIVE' AND p.status = 'ACTIVE' AND (b.expiryDate IS NULL OR b.expiryDate >= ${today}))`;
+  const sellable = Prisma.sql`(b.status = 'ACTIVE' AND p.status = 'ACTIVE' AND (b.expiryDate IS NULL OR b.expiryDate >= ${sqlDay(today)}))`;
   const [rows, dated, low] = await Promise.all([
     db.$queryRaw<SummaryRow[]>`
-      SELECT COUNT(*) AS withStockBatches, COALESCE(SUM(b.quantityRemaining), 0) AS withStockUnits, COALESCE(SUM(b.quantityRemaining * b.unitCost), 0) AS withStockValue,
+      SELECT COUNT(*) AS withStockBatches, COALESCE(SUM(b.quantityRemaining), 0) AS withStockUnits, CAST(COALESCE(SUM(b.quantityRemaining * b.unitCost), 0) AS REAL) AS withStockValue,
         COALESCE(SUM(CASE WHEN ${sellable} THEN 1 ELSE 0 END), 0) AS sellableBatches,
         COALESCE(SUM(CASE WHEN ${sellable} THEN b.quantityRemaining ELSE 0 END), 0) AS sellableUnits,
-        COALESCE(SUM(CASE WHEN ${sellable} THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS sellableValue,
-        COALESCE(SUM(CASE WHEN b.expiryDate < ${today} THEN 1 ELSE 0 END), 0) AS expiredBatches,
-        COALESCE(SUM(CASE WHEN b.expiryDate < ${today} THEN b.quantityRemaining ELSE 0 END), 0) AS expiredUnits,
-        COALESCE(SUM(CASE WHEN b.expiryDate < ${today} THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS expiredValue,
+        CAST(COALESCE(SUM(CASE WHEN ${sellable} THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS REAL) AS sellableValue,
+        COALESCE(SUM(CASE WHEN b.expiryDate < ${sqlDay(today)} THEN 1 ELSE 0 END), 0) AS expiredBatches,
+        COALESCE(SUM(CASE WHEN b.expiryDate < ${sqlDay(today)} THEN b.quantityRemaining ELSE 0 END), 0) AS expiredUnits,
+        CAST(COALESCE(SUM(CASE WHEN b.expiryDate < ${sqlDay(today)} THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS REAL) AS expiredValue,
         COALESCE(SUM(CASE WHEN b.status <> 'ACTIVE' THEN 1 ELSE 0 END), 0) AS restrictedBatches,
         COALESCE(SUM(CASE WHEN b.status <> 'ACTIVE' THEN b.quantityRemaining ELSE 0 END), 0) AS restrictedUnits,
-        COALESCE(SUM(CASE WHEN b.status <> 'ACTIVE' THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS restrictedValue,
-        COALESCE(SUM(CASE WHEN b.expiryDate >= ${today} AND b.expiryDate <= ${horizon} THEN 1 ELSE 0 END), 0) AS expiringBatches,
-        COALESCE(SUM(CASE WHEN b.expiryDate > ${horizon} THEN 1 ELSE 0 END), 0) AS inDateBatches,
+        CAST(COALESCE(SUM(CASE WHEN b.status <> 'ACTIVE' THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS REAL) AS restrictedValue,
+        COALESCE(SUM(CASE WHEN b.expiryDate >= ${sqlDay(today)} AND b.expiryDate <= ${sqlDay(horizon)} THEN 1 ELSE 0 END), 0) AS expiringBatches,
+        COALESCE(SUM(CASE WHEN b.expiryDate > ${sqlDay(horizon)} THEN 1 ELSE 0 END), 0) AS inDateBatches,
         COALESCE(SUM(CASE WHEN b.expiryDate IS NULL THEN 1 ELSE 0 END), 0) AS noExpiryBatches,
         COALESCE(SUM(CASE WHEN b.expiryDate IS NULL THEN b.quantityRemaining ELSE 0 END), 0) AS noExpiryUnits
       FROM product_batches b JOIN products p ON p.id = b.productId
       WHERE b.quantityRemaining > 0`,
     // Batches inside the warning horizon, grouped by date; bucketed into bands below.
-    db.$queryRaw<{ expiryDate: Date; batches: unknown; units: unknown; value: unknown }[]>`
-      SELECT b.expiryDate, COUNT(*) AS batches, SUM(b.quantityRemaining) AS units, SUM(b.quantityRemaining * b.unitCost) AS value
+    db.$queryRaw<{ expiryDate: unknown; batches: unknown; units: unknown; value: unknown }[]>`
+      SELECT b.expiryDate, COUNT(*) AS batches, SUM(b.quantityRemaining) AS units, CAST(SUM(b.quantityRemaining * b.unitCost) AS REAL) AS value
       FROM product_batches b
-      WHERE b.quantityRemaining > 0 AND b.expiryDate >= ${today} AND b.expiryDate <= ${horizon}
+      WHERE b.quantityRemaining > 0 AND b.expiryDate >= ${sqlDay(today)} AND b.expiryDate <= ${sqlDay(horizon)}
       GROUP BY b.expiryDate`,
     db.$queryRaw<{ total: unknown }[]>`SELECT COUNT(*) AS total FROM (${lowStockProductIds(today)}) AS low_stock`,
   ]);
@@ -196,7 +198,7 @@ export async function summaryFigures(db: Db, today: string, warningDays: readonl
   };
 }
 
-const daysFrom = (today: string, date: Date) => Math.round((Date.parse(`${date.toISOString().slice(0, 10)}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+const daysFrom = (today: string, date: unknown) => Math.round((Date.parse(`${toDate(date)!.toISOString().slice(0, 10)}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
 
 /** Non-overlapping bands: 0–7, 8–30, 31–60, 61–90 days by default. */
 export function expiryBands(warningDays: readonly number[], items: Array<{ days: number; batches: number; units: number; value: unknown }>): ExpiryBandDto[] {

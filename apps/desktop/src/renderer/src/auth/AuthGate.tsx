@@ -10,7 +10,7 @@ import './auth.css';
 const PROBLEMS: Record<string, { title: string; steps: string[] }> = {
   DATABASE_UNAVAILABLE: {
     title: 'The database is not available',
-    steps: ['Check that the MySQL service is running on this computer.', 'Check the database settings in the .env file.', 'Then choose Try again.'],
+    steps: ['Close any other copy of the app, and any program that may have its records file open.', 'Then choose Try again. If this keeps happening, restart the computer.'],
   },
   DATABASE_EDITION_MISMATCH: {
     title: 'This database belongs to the other edition',

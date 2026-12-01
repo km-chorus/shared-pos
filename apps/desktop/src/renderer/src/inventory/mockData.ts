@@ -129,7 +129,8 @@ export function createProductMockData(now = new Date()): ProductMockData {
     return {
       id, name, sku, barcode, genericName, manufacturer,
       description: genericName ? `${genericName}${dosageStrength ? ` ${dosageStrength}` : ''}${dosageForm ? ` ${dosageForm.toLowerCase()}` : ''}. Demonstration product record.` : null,
-      imageDataUrl: null,
+      imageUrl: null,
+      thumbUrl: null,
       dosageStrength, dosageForm, packSize, unitsPerPack, prescriptionClass,
       purchaseCost, sellingPrice, wholesalePrice, minimumSellingPrice: null, taxSetting,
       unit, reorderLevel, minimumStockLevel,

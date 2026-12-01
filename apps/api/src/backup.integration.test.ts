@@ -1,32 +1,36 @@
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Writable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createDatabaseClient, type PrismaClient } from '@pos/database';
 import { createApp } from './app.js';
 import { createDatabaseGateway } from './database/database.js';
-import { createBackupKey, decryptFile, readHeader, type BackupKey } from './modules/backup/backup.crypto.js';
-import { applyMissingMigrations, findMysqlTools, parseDatabaseUrl, runSql, shippedMigrations } from './modules/backup/backup.mysql.js';
+import { sqliteFilePath } from '@pos/database';
+import { shippedMigrations, SQLITE_HEADER, withDatabase } from './database/sqlite-file.js';
+import { createBackupKey, readHeader, type BackupKey } from './modules/backup/backup.crypto.js';
 import { BackupService } from './modules/backup/backup.service.js';
-import { clientHeaders, silentLogger, testConfig } from './test/helpers.js';
+import { clientHeaders, decryptToDatabase, isTestDatabaseUrl, newDatabaseFile, silentLogger, testConfig } from './test/helpers.js';
 
 /**
- * The backup system against real MySQL with the real mysqldump and mysql tools. Runs when TEST_DATABASE_URL
- * (Drug Store) and TEST_AGRO_DATABASE_URL point at throwaway databases whose names contain "test", and the
- * MySQL account may create "<name>_restore" (the scratch database). Backups go to temporary folders.
+ * The backup system on real SQLite database files (TEST_DATABASE_URL: Drug Store, TEST_AGRO_DATABASE_URL:
+ * Agro-Chemicals, both made for this test file by src/test/sqlite-setup.ts). Backups go to temporary folders.
  */
 const drugUrl = process.env.TEST_DATABASE_URL?.trim() ?? '';
 const agroUrl = process.env.TEST_AGRO_DATABASE_URL?.trim() ?? '';
-const usable = (url: string) => url.startsWith('mysql://') && /test/i.test(new URL(url).pathname);
+const usable = (url: string) => isTestDatabaseUrl(url);
 const FAST = { N: 2 ** 14, r: 8, p: 1 };
 const PASSWORD = 'Recovery-Pass-2026';
 
-class Collect extends Writable {
-  text = '';
-  override _write(chunk: Buffer, _encoding: BufferEncoding, done: () => void) { this.text += chunk.toString('utf8'); done(); }
+/** The product names inside a backup's database. */
+async function namesInBackup(file: string, key: BackupKey): Promise<string[]> {
+  const folder = await fs.mkdtemp(join(tmpdir(), 'pos-read-'));
+  const copy = await decryptToDatabase(file, key, folder);
+  const head = (await fs.readFile(copy)).subarray(0, SQLITE_HEADER.length);
+  expect(head.equals(SQLITE_HEADER)).toBe(true);
+  return withDatabase(copy, (db) => (db.prepare('SELECT name FROM products ORDER BY name').all() as Array<{ name: string }>).map((row) => row.name), { readOnly: true });
 }
+const missingUrl = () => drugUrl.replace('pos-drug-test.db', `pos-missing-${Math.random().toString(16).slice(2)}-test.db`);
 
 async function wipe(prisma: PrismaClient) {
   for (const table of ['auditLog', 'inventoryMovement', 'saleItemAllocation', 'payment', 'saleItem', 'sale', 'productBatch', 'product', 'documentCounter', 'session', 'user', 'businessSettings'] as const) {
@@ -64,7 +68,7 @@ async function waitForJob(app: ReturnType<typeof createApp>) {
   throw new Error('restore did not finish');
 }
 
-describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real MySQL)', () => {
+describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (SQLite)', () => {
   let prisma: PrismaClient;
   let key: BackupKey;
   let main: Awaited<ReturnType<typeof installation>>;
@@ -73,7 +77,6 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
   const api = () => request(main.app);
 
   beforeAll(async () => {
-    expect(await findMysqlTools()).not.toBeNull();
     prisma = createDatabaseClient(drugUrl);
     await wipe(prisma);
     key = await createBackupKey(PASSWORD, FAST);
@@ -103,20 +106,17 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
       const raw = await fs.readFile(file);
       expect(raw.length).toBe(backup.size);
       expect(raw.includes(Buffer.from('Paracetamol'))).toBe(false);
-      expect(JSON.stringify(manifest)).not.toMatch(/Owner-Pass|Recovery-Pass|password|mysql:\/\//i);
+      expect(JSON.stringify(manifest)).not.toMatch(/Owner-Pass|Recovery-Pass|password|file:/i);
       const { header } = await readHeader(file);
-      expect(header).toMatchObject({ edition: 'drug-store', database: 'pos_test_db', backupId: backup.id });
-      const dump = new Collect();
-      await decryptFile(file, key, dump);
-      expect(dump.text).toMatch(/^-- MySQL dump/);
-      expect(dump.text).toContain('Paracetamol 500mg');
-      expect(dump.text).not.toMatch(/^USE |CREATE DATABASE/m);
+      expect(header).toMatchObject({ format: 3, content: 'sqlite+images', edition: 'drug-store', database: 'pos-drug-test.db', backupId: backup.id });
+      // Inside: a complete SQLite database with the shop's data.
+      expect(await namesInBackup(file, key)).toEqual(['Amoxicillin 250mg', 'Paracetamol 500mg']);
       // No plaintext or work files left behind.
       expect(await fs.readdir(main.backups.paths.folder('tmp'))).toEqual([]);
     });
 
-    it('marks nothing as a backup when the dump fails part-way', async () => {
-      const broken = await installation(drugUrl.replace('pos_test_db', 'pos_missing_test_db'), 'drug_store', { key });
+    it('marks nothing as a backup when the database cannot be copied', async () => {
+      const broken = await installation(missingUrl(), 'drug_store', { key });
       await expect(broken.backups.backupNow('manual')).rejects.toMatchObject({ code: expect.stringMatching(/BACKUP_FAILED|DATABASE_UNAVAILABLE/) });
       expect(await broken.backups.store.manifests()).toEqual([]);
       expect(await fs.readdir(broken.backups.paths.folder('daily'))).toEqual([]);
@@ -162,7 +162,7 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
 
     it('records a failed scheduled backup and retries it later, not straight away', async () => {
       const clock = { now: new Date(2026, 10, 18, 20, 5) };
-      const site = await installation(drugUrl.replace('pos_test_db', 'pos_missing_test_db'), 'drug_store', { key, clock });
+      const site = await installation(missingUrl(), 'drug_store', { key, clock });
       expect(await site.backups.tick()).toBe('failed');
       expect(await site.backups.tick()).toBe('idle');
       clock.now = new Date(2026, 10, 18, 20, 21);
@@ -210,7 +210,7 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
   });
 
   describe('verification', () => {
-    it('restore-tests a backup in the scratch database', async () => {
+    it('restore-tests a backup in a test copy, never touching the live database', async () => {
       const backup = await main.backups.backupNow('manual');
       const tested = await api().post(`/api/v1/backups/${backup.id}/verify`).set(headers).send({ level: 'restore-test' });
       expect(tested.status).toBe(200);
@@ -259,9 +259,7 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
       // The safety backup of the data as it was (with LATER-1) exists and is verified.
       const safety = await main.backups.store.manifest(job.safetyBackupId);
       expect(safety).toMatchObject({ kind: 'pre-restore', verification: { level: 'integrity-verified' } });
-      const safetyDump = new Collect();
-      await decryptFile(main.backups.paths.backupFile(safety!.file), key, safetyDump);
-      expect(safetyDump.text).toContain('LATER-1');
+      expect(await namesInBackup(main.backups.paths.backupFile(safety!.file), key)).toContain('Added Later');
       // Sessions in the restored data are ended; the owner signs in again.
       expect((await api().get('/api/v1/auth/me').set(headers)).status).toBe(401);
       headers = await signIn(main.app);
@@ -285,11 +283,8 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
       const mismatch = await api().post('/api/v1/backups/restore/preflight').set(headers).send({ filePath: agro.backups.paths.backupFile(`daily/${agroBackup.id}.posbk`), from: 'usb' });
       expect(mismatch.body.code).toBe('BACKUP_EDITION_MISMATCH');
 
-      // An app that knows fewer migrations than the backup has: "made by a newer version".
+      // An app that knows fewer migrations than the backup has (here: none): "made by a newer version".
       const older = await fs.mkdtemp(join(tmpdir(), 'pos-old-migrations-'));
-      const shipped = join(process.cwd(), '../../packages/database/prisma/migrations');
-      const first = (await fs.readdir(shipped)).filter((name) => /^\d{14}_/.test(name)).sort()[0]!;
-      await fs.cp(join(shipped, first), join(older, first), { recursive: true });
       const oldApp = await installation(drugUrl, 'drug_store', { key, migrationsDir: older, root: main.root });
       await expect(oldApp.backups.preflight({ backupId: backup.id })).rejects.toMatchObject({ code: 'BACKUP_SCHEMA_NEWER' });
 
@@ -321,21 +316,21 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
       headers = await signIn(main.app);
     });
 
-    it('stops before touching anything when the backup fails in the scratch database', async () => {
+    it('stops before touching anything when preparing the backup\'s data fails', async () => {
       const backup = await main.backups.backupNow('manual');
       const before = await products();
       const preflight = await main.backups.preflight({ backupId: backup.id });
-      const internals = main.backups as unknown as { prepareScratch: (...args: unknown[]) => Promise<void> };
-      const original = internals.prepareScratch.bind(main.backups);
-      // As if the MySQL account had not been granted the scratch database.
-      internals.prepareScratch = async () => { throw new Error('scratch database unavailable (simulated)'); };
+      const internals = main.backups as unknown as { finishPreparedFile: (...args: unknown[]) => void };
+      const original = internals.finishPreparedFile.bind(main.backups);
+      // As if the disk failed while the restored copy was being prepared.
+      internals.finishPreparedFile = () => { throw new Error('preparing the copy failed (simulated)'); };
       try {
         await main.backups.startRestore(preflight.token);
         const job = await waitForJob(main.app);
         expect(job.state).toBe('failed-unchanged');
         expect(job.steps[2]).toMatchObject({ state: 'failed' });
       } finally {
-        internals.prepareScratch = original;
+        internals.finishPreparedFile = original;
       }
       expect(await products()).toEqual(before);
       expect((await api().get('/api/v1/auth/me').set(headers)).status).toBe(200);
@@ -344,9 +339,8 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
     it('recovers after a restore that was interrupted (Scenario E)', async () => {
       // A verified safety backup of the current data, then a "crash" while replacing: the journal is left behind.
       const safety = await main.backups.backupNow('manual');
-      const tools = (await findMysqlTools())!;
-      const target = parseDatabaseUrl(drugUrl);
-      await runSql(tools, target, target.database, 'SET FOREIGN_KEY_CHECKS = 0; DROP TABLE inventory_movements; SET FOREIGN_KEY_CHECKS = 1;', join(main.backups.paths.folder('tmp'), 'c3.cnf'));
+      // The live database left damaged, as a crash part-way through replacing it could (SQLite itself never would).
+      withDatabase(sqliteFilePath(drugUrl), (db) => { db.exec('PRAGMA foreign_keys = OFF'); db.exec('DROP TABLE inventory_movements'); });
       await fs.writeFile(join(main.backups.paths.dir, 'restore-journal.json'), JSON.stringify({ startedAt: new Date().toISOString(), safetyBackupId: safety.id, jobId: 'crashed' }));
       const restarted = await installation(drugUrl, 'drug_store', { key, root: main.root });
       const status = await restarted.backups.status();
@@ -385,30 +379,38 @@ describe.skipIf(!usable(drugUrl) || !usable(agroUrl))('Backup and restore (real 
     });
 
     it('restores an older backup and brings it up to the current schema', async () => {
-      // A database at the first migration only, as an older version of the app would have left it.
-      const oldUrl = drugUrl.replace('pos_test_db', 'pos_old_test_db');
-      const tools = (await findMysqlTools())!;
-      const target = parseDatabaseUrl(oldUrl);
-      await runSql(tools, target, null, 'DROP DATABASE IF EXISTS `pos_old_test_db`; CREATE DATABASE `pos_old_test_db` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;', join(main.backups.paths.folder('tmp'), 'c4.cnf'));
-      const shipped = await shippedMigrations(join(process.cwd(), '../../packages/database/prisma/migrations'));
-      await runSql(tools, target, 'pos_old_test_db', 'CREATE TABLE _prisma_migrations (id VARCHAR(36) NOT NULL, checksum VARCHAR(64) NOT NULL, finished_at DATETIME(3) NULL, migration_name VARCHAR(255) NOT NULL, logs TEXT NULL, rolled_back_at DATETIME(3) NULL, started_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), applied_steps_count INTEGER UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (id)) DEFAULT CHARACTER SET utf8mb4;', join(main.backups.paths.folder('tmp'), 'c5.cnf'));
-      await applyMissingMigrations(tools, target, 'pos_old_test_db', shipped.slice(0, 1), () => join(main.backups.paths.folder('tmp'), `m-${Math.random()}.cnf`));
-      await runSql(tools, target, 'pos_old_test_db', "INSERT INTO business_settings (id, edition, businessName, currencyCode, timeZone, preferences, updatedAt) VALUES (1, 'DRUG_STORE', 'Old Shop', 'GHS', 'Africa/Accra', '{}', NOW(3)); INSERT INTO products (id, name, sku, costPrice, sellingPrice, unit, reorderLevel, updatedAt) VALUES ('00000000-0000-4000-8000-0000000000aa', 'Old Product', 'OLD-1', 1, 2, 'Pack', 1, NOW(3));", join(main.backups.paths.folder('tmp'), 'c6.cnf'));
-      const old = await installation(oldUrl, 'drug_store', { key, root: await fs.mkdtemp(join(tmpdir(), 'pos-old-')) });
-      const oldBackup = await old.backups.backupNow('manual');
-      expect(oldBackup.schemaVersion).toBe(shipped[0]!.name);
+      // "This version" ships one migration more than the app that made the backup.
+      const shippedDir = join(process.cwd(), '../../packages/database/prisma/migrations');
+      const newer = await fs.mkdtemp(join(tmpdir(), 'pos-newer-migrations-'));
+      await fs.cp(shippedDir, newer, { recursive: true });
+      await fs.mkdir(join(newer, '29991231000000_test_later_change'));
+      await fs.writeFile(join(newer, '29991231000000_test_later_change', 'migration.sql'), 'CREATE TABLE "test_later_change" ("id" INTEGER NOT NULL PRIMARY KEY);\nCREATE INDEX "products_test_later_idx" ON "products"("reorderLevel");\n');
+      const shipped = await shippedMigrations(shippedDir);
+      const all = await shippedMigrations(newer);
 
-      const preflight = await main.backups.preflight({ filePath: old.backups.paths.backupFile(`daily/${oldBackup.id}.posbk`), from: 'file' });
-      expect(preflight.schema).toMatchObject({ status: 'older', migrationsToApply: shipped.length - 1 });
-      await main.backups.startRestore(preflight.token);
-      const job = await waitForJob(main.app);
-      expect(job.state).toBe('succeeded');
+      // The older app's database, with one product, and its backup.
+      const oldFolder = await fs.mkdtemp(join(tmpdir(), 'pos-old-'));
+      const oldUrl = await newDatabaseFile(oldFolder, 'pos-old-test');
+      withDatabase(sqliteFilePath(oldUrl), (db) => {
+        db.prepare("INSERT INTO business_settings (id, edition, businessName, preferences, updatedAt) VALUES (1, 'DRUG_STORE', 'Old Shop', '{}', ?)").run(Date.now());
+        db.prepare("INSERT INTO products (id, name, sku, costPrice, sellingPrice, unit, reorderLevel, updatedAt) VALUES ('00000000-0000-4000-8000-0000000000aa', 'Old Product', 'OLD-1', 1, 2, 'Pack', 1, ?)").run(Date.now());
+      });
+      const old = await installation(oldUrl, 'drug_store', { key, root: oldFolder });
+      const oldBackup = await old.backups.backupNow('manual');
+      expect(oldBackup.schemaVersion).toBe(shipped.at(-1)!.name);
+      await old.database.disconnect();
+
+      const current = await installation(drugUrl, 'drug_store', { key, root: main.root, migrationsDir: newer });
+      const preflight = await current.backups.preflight({ filePath: old.backups.paths.backupFile(`daily/${oldBackup.id}.posbk`), from: 'file' });
+      expect(preflight.schema).toMatchObject({ status: 'older', migrationsToApply: 1 });
+      await current.backups.startRestore(preflight.token);
+      const job = await waitForJob(current.app);
+      expect(job.state, JSON.stringify(job)).toBe('succeeded');
       expect(await products()).toEqual(['OLD-1']);
       const applied = await prisma.$queryRaw<Array<{ name: string }>>`SELECT migration_name AS name FROM _prisma_migrations WHERE finished_at IS NOT NULL ORDER BY migration_name`;
-      expect(applied.map((row) => row.name)).toEqual(shipped.map((migration) => migration.name));
-      await runSql(tools, target, null, 'DROP DATABASE IF EXISTS `pos_old_test_db`;', join(main.backups.paths.folder('tmp'), 'c7.cnf'));
+      expect(applied.map((row) => row.name)).toEqual(all.map((migration) => migration.name));
+      main = await installation(drugUrl, 'drug_store', { key, root: main.root, migrationsDir: newer });
       headers = await signIn(main.app);
-      // A full backup, restore and every migration since the first: slower than the default limit.
     }, 60_000);
   });
 

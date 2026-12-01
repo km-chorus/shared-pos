@@ -1,5 +1,7 @@
 # Software Requirements Specification
 
+> **Note (2026-11-28):** the local database is now **SQLite** (one file per installation, no database server), not MySQL. MySQL is planned only as a future central database for synchronisation. Current design: [DATABASE.md](DATABASE.md) and [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md). This document is kept as it was written; where it says MySQL for the local database, read SQLite.
+
 ## Document Status
 
 **Status:** Initial draft for project-owner review. This document records the supplied project overview and identifies unresolved decisions. It is not approval to implement. No application code, database design, or architecture is specified here. Requirements marked **TBD** require an owner decision; they must not be resolved by silently choosing a default.

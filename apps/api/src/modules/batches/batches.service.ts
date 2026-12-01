@@ -1,5 +1,6 @@
 import type { Logger } from 'pino';
 import { Prisma, type PrismaClient } from '@pos/database';
+import { sqlDay } from '../../database/sql.js';
 import type {
   AdjustResult, BatchDetailsResult, BatchListResult, BatchMovementsResult, BatchSettingsDto, BatchSummaryDto, ExpiryReportDto, FefoPlanDto, ProductBatchesDto,
 } from '@pos/shared-types';
@@ -17,8 +18,9 @@ import type { AllocateInput, BatchAdjustInput, BatchListQuery, BatchSettingsInpu
  *
  * Quantities never change here directly. New batches go through Stock management's receiving, adjustments
  * through its adjustments, and FEFO deductions through `deductFefo`, which writes one stock movement per
- * batch. All three lock the product row first (SELECT … FOR UPDATE), so they queue up per product and
- * never read stale stock. Edits to a batch's details check the version the owner saw.
+ * batch. All three run inside Stock management's transaction, which has the database to itself (SQLite, one
+ * writer at a time), so they queue up and never read stale stock. Edits to a batch's details check the version
+ * the owner saw.
  */
 
 type Tx = Prisma.TransactionClient;
@@ -316,14 +318,14 @@ export class BatchService {
   }
 
   /**
-   * With the product's row already locked by the caller: locks the product's eligible batches (FOR UPDATE)
-   * and plans the FEFO split. Refuses with INSUFFICIENT_STOCK when sellable stock is short. Writes nothing.
+   * Inside the caller's stock transaction: reads the product's eligible batches and plans the FEFO split. Refuses with INSUFFICIENT_STOCK when sellable stock is short. Writes nothing.
    */
   async planLocked(tx: Tx, product: { id: string; name: string }, quantity: number, today: string): Promise<LockedPlan> {
-    const rows = await tx.$queryRaw<Array<{ id: string; batchNumber: string | null; expiryDate: Date | null; receivedAt: Date; createdAt: Date; quantityRemaining: number; unitCost: Prisma.Decimal; sellingPrice: Prisma.Decimal | null; status: FefoCandidate['status'] }>>`
-      SELECT id, batchNumber, expiryDate, receivedAt, createdAt, quantityRemaining, unitCost, sellingPrice, status FROM product_batches
-      WHERE productId = ${product.id} AND quantityRemaining > 0 AND status = 'ACTIVE' AND (expiryDate IS NULL OR expiryDate >= ${today})
-      ORDER BY id FOR UPDATE`;
+    const rows = await tx.productBatch.findMany({
+      where: { productId: product.id, quantityRemaining: { gt: 0 }, status: 'ACTIVE', OR: [{ expiryDate: null }, { expiryDate: { gte: sqlDay(today) } }] },
+      orderBy: { id: 'asc' },
+      select: { id: true, batchNumber: true, expiryDate: true, receivedAt: true, createdAt: true, quantityRemaining: true, unitCost: true, sellingPrice: true, status: true },
+    });
     const prices = new Map(rows.map((row) => [row.id, row.sellingPrice === null ? null : new Prisma.Decimal(row.sellingPrice).toFixed(2)]));
     const plan = this.planOrRefuse(product.id, quantity, rows.map((row) => this.candidate({ ...row, unitCost: new Prisma.Decimal(row.unitCost) })), today, product.name);
     return { ...plan, allocations: plan.allocations.map((allocation) => ({ ...allocation, sellingPrice: prices.get(allocation.batchId) ?? null })) };
@@ -364,7 +366,7 @@ export class BatchService {
 
   /**
    * Takes `quantity` units of a product from its batches in FEFO order and records one SALE movement per
-   * batch. The product row is locked first, then the eligible batch rows (FOR UPDATE), so two deductions
+   * batch. It runs in one stock transaction, which has the database to itself, so two deductions
    * can never take the same units. The point of sale uses planLocked and applyPlan directly, so a whole
    * cart is checked before anything is written.
    */

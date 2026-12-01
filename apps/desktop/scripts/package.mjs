@@ -1,7 +1,8 @@
-// Builds an installer for one edition:  npm run package:drug  |  npm run package:agro
+// Builds an installer for one edition:  npm run package:drug  |  npm run package:agro  |  npm run package:super
 // Add --dir for an unpacked folder (quicker, for testing) instead of the installer.
 //
-// Steps: build everything, bundle the API with Prisma's engine, copy MySQL, then electron-builder.
+// Steps: build everything, bundle the API with Prisma's engine, then electron-builder. No database server is
+// shipped: each installed app keeps its records in one SQLite file in its data folder.
 // Google Drive backups need GOOGLE_OAUTH_CLIENT_ID (and _SECRET) set on the build computer, or in the root .env;
 // only those two values are read from .env, and they are never printed.
 import { spawnSync } from 'node:child_process';
@@ -13,8 +14,9 @@ import { parse } from 'dotenv';
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(desktopDir, '../..');
 const edition = process.argv[2];
-if (edition !== 'drug_store' && edition !== 'agro_chemicals') {
-  console.error('Usage: node scripts/package.mjs <drug_store|agro_chemicals> [--dir]');
+const EDITIONS = ['drug_store', 'agro_chemicals', 'supermarket'];
+if (!EDITIONS.includes(edition)) {
+  console.error('Usage: node scripts/package.mjs <drug_store|agro_chemicals|supermarket> [--dir]');
   process.exit(2);
 }
 const dirOnly = process.argv.includes('--dir');
@@ -50,6 +52,5 @@ const run = (label, command, args, cwd) => {
 }
 run('Build', 'npm', ['run', 'build'], repoRoot);
 run('Bundle the local API', 'node', ['apps/api/scripts/bundle.mjs'], repoRoot);
-run('Prepare MySQL', 'node', ['scripts/prepare-mysql.mjs'], desktopDir);
 run(dirOnly ? 'Package (folder)' : 'Package (installer)', 'npx', ['electron-builder', '--config', 'electron-builder.config.cjs', '--win', ...(dirOnly ? ['--dir'] : [])], desktopDir);
-console.log(`\nDone: ${join(desktopDir, 'release', edition)}${env.GOOGLE_OAUTH_CLIENT_ID ? '' : '\nNote: no Google OAuth client was set, so Google Drive backup is unavailable in this build.'}`);
+console.log(`\nDone: ${resolve(desktopDir, env.POS_RELEASE_DIR || join('release', edition))}${env.GOOGLE_OAUTH_CLIENT_ID ? '' : '\nNote: no Google OAuth client was set, so Google Drive backup is unavailable in this build.'}`);

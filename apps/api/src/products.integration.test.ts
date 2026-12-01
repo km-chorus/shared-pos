@@ -3,7 +3,7 @@ import request from 'supertest';
 import { createDatabaseClient, type PrismaClient } from '@pos/database';
 import { createApp } from './app.js';
 import { createDatabaseGateway } from './database/database.js';
-import { clientHeaders, memoryLogger, testConfig } from './test/helpers.js';
+import { clientHeaders, memoryLogger, testConfig, isTestDatabaseUrl } from './test/helpers.js';
 
 /**
  * Product API against real MySQL databases, one per edition. They run only when TEST_DATABASE_URL (Drug
@@ -14,8 +14,8 @@ const urls = {
   drug: process.env.TEST_DATABASE_URL?.trim() ?? '',
   agro: process.env.TEST_AGRO_DATABASE_URL?.trim() ?? '',
 };
-const usable = (url: string) => url.startsWith('mysql://') && /test/i.test(decodeURIComponent(new URL(url).pathname));
-for (const url of Object.values(urls)) if (url && !usable(url)) throw new Error('Test database URLs must be mysql:// URLs whose database name contains "test".');
+const usable = (url: string) => isTestDatabaseUrl(url);
+for (const url of Object.values(urls)) if (url && !usable(url)) throw new Error('Test database URLs must be file: URLs whose name contains "test" (src/test/sqlite-setup.ts makes them).');
 
 const OWNER = { username: 'products.owner', displayName: 'Products Owner', password: 'Owner-Pass-2026' };
 

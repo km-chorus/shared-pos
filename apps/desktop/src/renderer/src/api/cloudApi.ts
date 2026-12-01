@@ -38,7 +38,9 @@ type Tone = 'success' | 'warning' | 'danger' | 'neutral';
 export function cloudStateLabel(status: CloudStatusDto): { label: string; tone: Tone } {
   switch (status.state) {
     case 'connected':
-      if (status.lastError?.kind === 'quota') return { label: 'Drive full', tone: 'danger' };
+      if (status.drive.state === 'quota-exceeded' || status.lastError?.kind === 'quota') return { label: 'Drive full', tone: 'danger' };
+      if (status.network.state === 'offline' || status.network.state === 'connection-error') return { label: 'Waiting for internet', tone: 'neutral' };
+      if (status.drive.state === 'unavailable') return { label: 'Drive unavailable', tone: 'warning' };
       if (status.failed > 0) return { label: 'Upload problem', tone: 'warning' };
       return { label: 'Connected', tone: 'success' };
     case 'reconnect-needed': return { label: 'Reconnect needed', tone: 'danger' };
@@ -53,7 +55,9 @@ export function cloudUploadLabel(status: BackupSummaryDto['cloud']['status']): {
     case 'uploaded': return { label: 'On Drive', tone: 'success' };
     case 'uploading': return { label: 'Uploading', tone: 'warning' };
     case 'pending': return { label: 'Drive upload pending', tone: 'warning' };
+    case 'paused': return { label: 'Paused: no internet', tone: 'warning' };
     case 'failed': return { label: 'Drive upload failed', tone: 'danger' };
+    case 'auth-required': return { label: 'Reconnect Drive', tone: 'danger' };
     default: return { label: 'Not on Drive', tone: 'neutral' };
   }
 }
@@ -68,6 +72,30 @@ export function uploadPercent(progress: CloudStatusDto['progress']): number | nu
 export function quotaText(quota: CloudStatusDto['quota'], format: (bytes: number) => string): string | null {
   if (!quota || quota.usage === null) return null;
   return quota.limit === null ? `${format(quota.usage)} used` : `${format(quota.usage)} of ${format(quota.limit)} used`;
+}
+
+/** The internet as the local service's monitor found it, in plain words. */
+export function networkText(network: CloudStatusDto['network']): { label: string; tone: Tone } {
+  switch (network.state) {
+    case 'online': return { label: 'Connected', tone: 'success' };
+    case 'offline': return { label: 'No network: working offline', tone: 'neutral' };
+    case 'connection-error':
+      return network.reason === 'captive-portal'
+        ? { label: 'No internet: the Wi-Fi needs signing in (open a web page)', tone: 'warning' }
+        : { label: 'No internet: the network is connected but the internet is not reachable', tone: 'warning' };
+    default: return { label: 'Checking…', tone: 'neutral' };
+  }
+}
+
+/** Google Drive itself, separate from the internet: does it accept the access and answer? */
+export function driveServiceText(drive: CloudStatusDto['drive']): { label: string; tone: Tone } {
+  switch (drive.state) {
+    case 'available': return { label: 'Answering', tone: 'success' };
+    case 'unavailable': return { label: `Not answering${drive.message ? ` (${drive.message})` : ''}. Uploads wait and retry by themselves.`, tone: 'warning' };
+    case 'auth-required': return { label: 'Needs to be connected again', tone: 'danger' };
+    case 'quota-exceeded': return { label: 'Full', tone: 'danger' };
+    default: return { label: 'Checked with the next upload', tone: 'neutral' };
+  }
 }
 
 /** Whether the screen should keep checking for changes (an upload is waiting or running). */

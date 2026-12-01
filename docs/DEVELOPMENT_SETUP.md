@@ -3,32 +3,23 @@
 ## Prerequisites
 
 - Windows 10/11, Node.js 22.12+, npm 10.9+.
-- MySQL 8.x running locally (the `MySQL84` Windows service, for example).
+- Nothing else: the database is a SQLite file (no database server). See [DATABASE.md](DATABASE.md).
 
-## 1. Database and account
-
-In MySQL (Workbench or the `mysql` client), as an administrator, create the edition's database and an account for the app. Choose your own password; do not put it in any file other than `.env`.
-
-```sql
-CREATE DATABASE drug_store_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE USER 'pos_app'@'localhost' IDENTIFIED BY '<choose a password>';
-GRANT ALL PRIVILEGES ON drug_store_db.* TO 'pos_app'@'localhost';
-```
-
-For the Agro-Chemicals edition use `agro_chemicals_db`. `prisma migrate dev` also needs permission to create a temporary shadow database; for day-to-day work `migrate deploy` does not.
-
-## 2. Environment
+## 1. Environment
 
 Copy `.env.example` to `.env` and edit:
 
 ```dotenv
 BUSINESS_EDITION=drug_store
-DATABASE_URL="mysql://pos_app:<your password>@127.0.0.1:3306/drug_store_db"
+DATABASE_URL="file:./data/drug-store.db"
 ```
 
-URL-encode special characters in the password (`@` → `%40`, `#` → `%23`, `:` → `%3A`, `/` → `%2F`). `.env` is ignored by Git. Leave `API_CLIENT_SECRET` blank: the desktop app generates one per launch.
+A relative path is taken from `apps/api`, so this file is `apps/api/data/drug-store.db` (ignored by Git). Use
+`agro-chemicals.db` or `supermarket.db` for the other editions: each edition needs its own file (an app refuses a
+file another edition claimed). `.env` is ignored by Git. Leave `API_CLIENT_SECRET` blank: the desktop app generates
+one per launch.
 
-## 3. Install, migrate, check
+## 2. Install, create the database, check
 
 ```powershell
 npm install
@@ -37,19 +28,27 @@ npm run db:migrate:deploy
 npm run db:check
 ```
 
-`db:migrate:deploy` creates the tables in an empty database and applies only new migrations to an existing one. It never resets or drops data. If `db:check` reports an existing database with tables but no migration history, stop and inspect it before doing anything else.
+`db:migrate:deploy` creates the file and its tables, or applies only new migrations to an existing one (keeping a
+copy of the file first, in `apps/api/data/pre-update/`). It never resets or drops data. `db:check` is read-only:
+file, size, SQLite version, journal mode (should be `wal`), migrations and the edition that owns the file.
 
-## 4. Run
+**Data from the MySQL version:** bring it across with `npm run db:import-mysql` (see
+[DATABASE.md](DATABASE.md#bringing-mysql-data-across)); the tool only reads MySQL.
+
+## 3. Run
 
 ```powershell
 npm run dev
 ```
 
-This builds the API and starts the desktop app, which starts the API on `127.0.0.1:4317` with a fresh client secret and stops it cleanly on exit. The first start against an empty database claims it for the edition.
+This builds the API and starts the desktop app, which starts the API on `127.0.0.1:4317` with a fresh client
+secret and stops it cleanly on exit. The first start against a new database claims it for the edition.
 
-Running from the VS Code terminal: VS Code sets `ELECTRON_RUN_AS_NODE=1`, which makes Electron behave like Node. Clear it first (`Remove-Item Env:ELECTRON_RUN_AS_NODE` in PowerShell).
+Running from the VS Code terminal: VS Code sets `ELECTRON_RUN_AS_NODE=1`, which makes Electron behave like Node.
+Clear it first (`Remove-Item Env:ELECTRON_RUN_AS_NODE` in PowerShell).
 
-API alone: `npm run dev:api`. Only `GET /api/v1/health` answers unless you set `API_CLIENT_SECRET` in `.env` and send it as `x-pos-client`:
+API alone: `npm run dev:api`. Only `GET /api/v1/health` answers unless you set `API_CLIENT_SECRET` in `.env` and
+send it as `x-pos-client`:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:4317/api/v1/health
@@ -61,7 +60,7 @@ Owner account from the terminal (only when none exists; the password is not show
 npm run owner:setup
 ```
 
-## 5. Checks
+## 4. Checks
 
 ```powershell
 npm run typecheck
@@ -70,15 +69,9 @@ npm run db:validate
 npm run build
 ```
 
-Database integration tests need a throwaway, migrated database whose name contains `test`. They delete all its data (products, stock, owners, audit and settings rows), so never point them at a real database:
-
-```powershell
-# once, as a MySQL administrator: CREATE DATABASE pos_test_db; and grant your app account access
-$env:DATABASE_URL = "mysql://pos_app:<password>@127.0.0.1:3306/pos_test_db"; npm run db:migrate:deploy
-$env:TEST_DATABASE_URL = $env:DATABASE_URL; npm test --workspace @pos/api
-```
-
-For the Agro-Chemicals tests, also set `TEST_AGRO_DATABASE_URL` to a second migrated throwaway database (for example `pos_agro_test_db`). The tests delete all data in both. Without these variables the database tests are skipped (and reported as skipped).
+Tests need no database setting: every test file creates its own new SQLite files in a temporary folder, with the
+shipped migrations, and removes them afterwards (`apps/api/src/test/sqlite-setup.ts`; the desktop's end-to-end
+tests use the same set-up). No database test is skipped, and no test can reach your own data.
 
 ## Scripts
 
@@ -89,6 +82,8 @@ For the Agro-Chemicals tests, also set `TEST_AGRO_DATABASE_URL` to a second migr
 | `npm run build` | Build shared packages, database client, API and desktop app. |
 | `npm run typecheck` / `npm test` | Type checks / all tests. |
 | `npm run db:generate` / `db:validate` | Prisma client / schema validation. |
-| `npm run db:migrate:dev` / `db:migrate:deploy` / `db:migrate:status` | Migrations (resets refused). |
-| `npm run db:check` | Read-only database check. |
+| `npm run db:migrate:deploy` | Create or update the database file (the app's own migration runner; resets refused). |
+| `npm run db:migrate:dev` | Prisma's tool for writing a new migration (read DATABASE.md, "Writing a new migration", first). |
+| `npm run db:migrate:status` / `db:check` | Read-only database check. |
+| `npm run db:generate:mysql-legacy` / `db:import-mysql` | Bring a MySQL-era database across (DATABASE.md). |
 | `npm run owner:setup` | Create the owner account. |

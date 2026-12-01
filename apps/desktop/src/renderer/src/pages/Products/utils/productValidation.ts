@@ -22,7 +22,10 @@ export interface ProductFormValues extends AgroFormValues {
   genericName: string;
   manufacturer: string;
   description: string;
-  imageDataUrl: string | null;
+  /** The photo shown on the form: the saved one, or one just chosen (then imageToken is set). Null: none. */
+  imageUrl: string | null;
+  /** A photo chosen but not yet saved with the product (a one-time token from main). */
+  imageToken: string | null;
   dosageStrength: string;
   dosageForm: DosageForm | '';
   packSize: string;
@@ -51,7 +54,7 @@ export interface ProductValidation {
 }
 
 export const EMPTY_PRODUCT_FORM: ProductFormValues = {
-  name: '', sku: '', barcode: '', genericName: '', manufacturer: '', description: '', imageDataUrl: null,
+  name: '', sku: '', barcode: '', genericName: '', manufacturer: '', description: '', imageUrl: null, imageToken: null,
   dosageStrength: '', dosageForm: '', packSize: '', unitsPerPack: '', prescriptionClass: 'not-applicable',
   purchaseCost: '', sellingPrice: '', wholesalePrice: '', minimumSellingPrice: '', taxSetting: 'not-configured',
   unit: 'Pack', reorderLevel: '', minimumStockLevel: '0', trackExpiry: true, trackBatches: true, status: 'active',
@@ -62,7 +65,7 @@ export const EMPTY_PRODUCT_FORM: ProductFormValues = {
 export const FIELD_ORDER: ProductField[] = [
   'name', 'sku', 'barcode',
   'productType', 'brand', 'activeIngredient', 'concentration', 'formulation', 'strength', 'packagingPreset', 'packagingAmount', 'packagingUnit', 'application',
-  'genericName', 'manufacturer', 'description', 'imageDataUrl',
+  'genericName', 'manufacturer', 'description', 'imageUrl', 'imageToken',
   'dosageStrength', 'dosageForm', 'packSize', 'unitsPerPack', 'prescriptionClass',
   'purchaseCost', 'sellingPrice', 'wholesalePrice', 'minimumSellingPrice', 'taxSetting',
   'unit', 'reorderLevel', 'minimumStockLevel', 'trackExpiry', 'trackBatches', 'status',
@@ -190,7 +193,8 @@ export function formToProduct(values: ProductFormValues, base: { id: string; cre
     genericName: medicine ? optionalText(values.genericName) : null,
     manufacturer: optionalText(values.manufacturer),
     description: optionalText(values.description),
-    imageDataUrl: values.imageDataUrl,
+    imageUrl: values.imageUrl,
+    thumbUrl: values.imageUrl,
     dosageStrength: medicine ? optionalText(values.dosageStrength) : null,
     dosageForm: medicine && values.dosageForm !== '' ? values.dosageForm : null,
     packSize: medicine ? optionalText(values.packSize) : null,
@@ -223,7 +227,8 @@ export function productToForm(product: Product): ProductFormValues {
     genericName: text(product.genericName),
     manufacturer: text(product.manufacturer),
     description: text(product.description),
-    imageDataUrl: product.imageDataUrl,
+    imageUrl: product.imageUrl,
+    imageToken: null,
     dosageStrength: text(product.dosageStrength),
     dosageForm: product.dosageForm ?? '',
     packSize: text(product.packSize),
@@ -250,7 +255,7 @@ export function describeChanges(before: Product, after: Product): string {
     name: 'name', sku: 'SKU', barcode: 'barcode', sellingPrice: 'selling price',
     purchaseCost: 'purchase cost', wholesalePrice: 'wholesale price', reorderLevel: 'reorder level',
     dosageStrength: 'dosage strength', packSize: 'pack size', manufacturer: 'manufacturer', status: 'status',
-    description: 'description', imageDataUrl: 'image', trackExpiry: 'expiry tracking', trackBatches: 'batch tracking',
+    description: 'description', imageUrl: 'photo', trackExpiry: 'expiry tracking', trackBatches: 'batch tracking',
   };
   const changed = (Object.keys(labels) as Array<keyof Product>).filter((key) => before[key] !== after[key]).map((key) => labels[key]!);
   if (JSON.stringify(before.agro) !== JSON.stringify(after.agro)) changed.push('agricultural details');

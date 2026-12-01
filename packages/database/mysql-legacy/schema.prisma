@@ -1,0 +1,461 @@
+// ARCHIVED 2026-11-28: the MySQL schema as it was when the POS moved to SQLite. Used only by the MySQL-to-SQLite
+// migration tool (apps/api/src/scripts/mysql-to-sqlite.ts) to read old databases; nothing writes with it.
+// Its client is generated on demand (npm run db:generate:mysql-legacy) into node_modules/.prisma-mysql-legacy.
+//
+// Shared schema for both editions. Each installation runs it against its own MySQL database
+// (drug_store_db or agro_chemicals_db); the two businesses never share a database.
+//
+// Conventions
+// - Money is DECIMAL(12,2), never a floating-point type. Package sizes are DECIMAL(10,3).
+// - Quantities are whole units (INT): packs, bottles, bags.
+// - Financial and inventory history is never deleted: foreign keys use RESTRICT, and the application
+//   records corrections as new rows (reversals, adjustments) instead of editing or deleting old ones.
+// - Rules Prisma cannot express (no negative stock or prices, one settings row) are CHECK constraints
+//   added by hand in the migration SQL. Prisma does not manage CHECK constraints, so later migrations
+//   leave them in place.
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../../node_modules/.prisma-mysql-legacy/client"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("MYSQL_SOURCE_URL")
+}
+
+/// ---------------------------------------------------------------- Owner and sessions
+
+enum Edition {
+  DRUG_STORE
+  AGRO_CHEMICALS
+  SUPERMARKET
+}
+
+enum UserRole {
+  OWNER
+}
+
+enum AccountStatus {
+  ACTIVE
+  DISABLED
+}
+
+/// The owner account. The initial release has exactly one owner; there is no user management.
+model User {
+  id                String        @id @default(uuid()) @db.Char(36)
+  username          String        @unique @db.VarChar(64)
+  displayName       String        @db.VarChar(120)
+  /// scrypt hash in a self-describing format; never returned by the API.
+  passwordHash      String        @db.VarChar(255)
+  role              UserRole      @default(OWNER)
+  /// "owner" for the owner account. Unique, so the database itself refuses a second owner.
+  ownerSlot         String?       @unique @db.VarChar(16)
+  status            AccountStatus @default(ACTIVE)
+  /// Consecutive failed sign-ins; reset on success. Drives the temporary lock-out.
+  failedLoginCount  Int           @default(0)
+  lockedUntil       DateTime?     @db.DateTime(3)
+  lastLoginAt       DateTime?     @db.DateTime(3)
+  passwordChangedAt DateTime      @default(now()) @db.DateTime(3)
+  createdAt         DateTime      @default(now()) @db.DateTime(3)
+  updatedAt         DateTime      @updatedAt @db.DateTime(3)
+
+  sessions          Session[]
+  auditLogs         AuditLog[]
+  sales             Sale[]
+  movements         InventoryMovement[]
+  paymentsConfirmed Payment[]
+
+  @@map("users")
+}
+
+/// A signed-in session. Only a SHA-256 hash of the token is stored, so a copy of the database cannot be
+/// used to sign in. Sessions end by idle timeout, absolute expiry or revocation (log out, restart).
+model Session {
+  id           String    @id @default(uuid()) @db.Char(36)
+  userId       String    @db.Char(36)
+  tokenHash    String    @unique @db.Char(64)
+  createdAt    DateTime  @default(now()) @db.DateTime(3)
+  lastSeenAt   DateTime  @default(now()) @db.DateTime(3)
+  /// Absolute end of the session, whatever the activity.
+  expiresAt    DateTime  @db.DateTime(3)
+  revokedAt    DateTime? @db.DateTime(3)
+  revokeReason String?   @db.VarChar(40)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, revokedAt])
+  @@map("sessions")
+}
+
+/// ---------------------------------------------------------------- Business settings
+
+/// One row per database (id is always 1). `edition` records which business the database belongs to;
+/// the API refuses to serve a database whose edition does not match its configuration.
+model BusinessSettings {
+  id           Int      @id @default(1)
+  edition      Edition
+  businessName String   @db.VarChar(80)
+  address      String?  @db.VarChar(160)
+  phone        String?  @db.VarChar(20)
+  email        String?  @db.VarChar(120)
+  gpsAddress   String?  @db.VarChar(12)
+  /// Small logo image as a data URL (validated size limit in the API).
+  logoDataUrl  String?  @db.MediumText
+  currencyCode String   @default("GHS") @db.Char(3)
+  timeZone     String   @default("Africa/Accra") @db.VarChar(40)
+  /// Receipt, sales, inventory and backup preferences, validated by the API's Zod schema.
+  preferences  Json
+  createdAt    DateTime @default(now()) @db.DateTime(3)
+  updatedAt    DateTime @updatedAt @db.DateTime(3)
+
+  @@map("business_settings")
+}
+
+/// ---------------------------------------------------------------- Products and batches
+
+enum ProductStatus {
+  ACTIVE
+  INACTIVE
+}
+
+/// One table for both editions. Shared columns apply to every product; the Drug Store and
+/// Agro-Chemicals columns are nullable and are allowed or required by the edition's validation.
+model Product {
+  id                  String        @id @default(uuid()) @db.Char(36)
+  name                String        @db.VarChar(120)
+  sku                 String        @unique @db.VarChar(24)
+  barcode             String?       @unique @db.VarChar(14)
+  brand               String?       @db.VarChar(80)
+  manufacturer        String?       @db.VarChar(120)
+  description         String?       @db.VarChar(500)
+  costPrice           Decimal       @db.Decimal(12, 2)
+  sellingPrice        Decimal       @db.Decimal(12, 2)
+  wholesalePrice      Decimal?      @db.Decimal(12, 2)
+  minimumSellingPrice Decimal?      @db.Decimal(12, 2)
+  taxSetting          String        @default("not-configured") @db.VarChar(20)
+  /// The unit stock is counted and sold in (Pack, Bottle, Bag…); allowed values depend on the edition.
+  unit                String        @db.VarChar(16)
+  reorderLevel        Int
+  minimumStockLevel   Int           @default(0)
+  trackBatches        Boolean       @default(true)
+  trackExpiry         Boolean       @default(true)
+  status              ProductStatus @default(ACTIVE)
+  /// What one package holds, for example 1 L or 50 kg. Stock still counts whole packages.
+  packagingAmount     Decimal?      @db.Decimal(10, 3)
+  packagingUnit       String?       @db.VarChar(4)
+
+  /// Product photo (Supermarket edition). The files live in the app's data folder (uploads/products), named
+  /// by the SHA-256 of the stored JPEG; only their names and details are kept here. Null: no photo.
+  imageFileName       String?       @db.VarChar(80)
+  imageThumbFileName  String?       @db.VarChar(80)
+  imageSha256         String?       @db.Char(64)
+  /// image/jpeg, image/png or image/webp, as the picture's content showed when it was stored.
+  imageMimeType       String?       @db.VarChar(20)
+  imageWidth          Int?
+  imageHeight         Int?
+  imageBytes          Int?
+  imageUpdatedAt      DateTime?     @db.DateTime(3)
+
+  // Drug Store
+  genericName       String? @db.VarChar(120)
+  dosageForm        String? @db.VarChar(20)
+  dosageStrength    String? @db.VarChar(40)
+  packSize          String? @db.VarChar(60)
+  unitsPerPack      Int?
+  prescriptionClass String? @db.VarChar(20)
+
+  // Agro-Chemicals
+  productType      String? @db.VarChar(20)
+  activeIngredient String? @db.VarChar(80)
+  concentration    String? @db.VarChar(40)
+  formulation      String? @db.VarChar(20)
+  /// Fertilizer nutrient grade, for example NPK 15-15-15.
+  nutrientGrade    String? @db.VarChar(40)
+  /// Target pests or weeds, crops, or seed variety.
+  application      String? @db.VarChar(120)
+
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  batches   ProductBatch[]
+  saleItems SaleItem[]
+  movements InventoryMovement[]
+
+  @@index([name])
+  @@index([status])
+  /// Product list: status tab sorted by name (the default view).
+  @@index([status, name])
+  /// Agro-Chemicals list filtered by product type, sorted by name.
+  @@index([productType, name])
+  /// Drug Store list filtered by classification, sorted by name.
+  @@index([prescriptionClass, name])
+  /// "Newest first" sorting.
+  @@index([createdAt])
+  @@map("products")
+}
+
+/// Whether a batch may be sold. Expiry is not stored here: it is worked out from the expiry date and the
+/// business date, so a batch becomes "expired" on its own. QUARANTINED (held for checking) and RECALLED
+/// (withdrawn by the manufacturer or regulator) are set by the owner and keep the stock out of every sale.
+enum BatchStatus {
+  ACTIVE
+  QUARANTINED
+  RECALLED
+}
+
+/// One received lot of a product. Products without batch tracking keep a single batch row with no number.
+model ProductBatch {
+  id                String      @id @default(uuid()) @db.Char(36)
+  productId         String      @db.Char(36)
+  /// Null only for products that do not track batches.
+  batchNumber       String?     @db.VarChar(30)
+  /// Units on the delivery that created the batch. Never changes afterwards.
+  initialQuantity   Int         @default(0)
+  /// Everything ever received into the batch (later deliveries of the same lot add to it).
+  quantityReceived  Int
+  quantityRemaining Int
+  manufactureDate   DateTime?   @db.Date
+  /// Null when the product does not track expiry.
+  expiryDate        DateTime?   @db.Date
+  /// What one unit of this lot cost; inventory value and cost of goods sold use it.
+  unitCost          Decimal     @db.Decimal(12, 2)
+  /// Batch-specific selling price; null means the product's selling price applies.
+  sellingPrice      Decimal?    @db.Decimal(12, 2)
+  /// Plain-text supplier of the delivery that created the batch (there are no supplier records).
+  supplierName      String?     @db.VarChar(120)
+  status            BatchStatus @default(ACTIVE)
+  receivedAt        DateTime    @db.DateTime(3)
+  /// Incremented on every change; updates check it to refuse stale writes.
+  version           Int         @default(0)
+  createdAt         DateTime    @default(now()) @db.DateTime(3)
+  updatedAt         DateTime    @updatedAt @db.DateTime(3)
+
+  product     Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
+  movements   InventoryMovement[]
+  allocations SaleItemAllocation[]
+
+  /// A batch number appears once per product (MySQL allows many rows with a NULL number).
+  @@unique([productId, batchNumber])
+  /// Earliest-expiry-first (FEFO) allocation reads batches of one product ordered by expiry.
+  @@index([productId, expiryDate])
+  @@index([expiryDate])
+  /// Expiry lists: sellable batches ordered by expiry.
+  @@index([status, expiryDate])
+  @@index([receivedAt])
+  @@map("product_batches")
+}
+
+/// ---------------------------------------------------------------- Sales and payments
+
+enum SaleStatus {
+  COMPLETED
+  PENDING
+  CANCELLED
+  REFUNDED
+}
+
+/// A sale with the totals as they were charged. Amounts never change afterwards; refunds and
+/// cancellations are recorded as status changes plus reversing inventory movements.
+model Sale {
+  id              String     @id @default(uuid()) @db.Char(36)
+  receiptNumber   String     @unique @db.VarChar(20)
+  /// Chosen once per checkout by the client; a repeated submission is refused, so a double click
+  /// cannot record the same sale (and its payment) twice.
+  clientRequestId String     @unique @db.Char(36)
+  status          SaleStatus @default(COMPLETED)
+  soldAt          DateTime   @db.DateTime(3)
+  subtotal        Decimal    @db.Decimal(12, 2)
+  discountTotal   Decimal    @default(0) @db.Decimal(12, 2)
+  totalAmount     Decimal    @db.Decimal(12, 2)
+  amountReceived  Decimal    @db.Decimal(12, 2)
+  changeGiven     Decimal    @default(0) @db.Decimal(12, 2)
+  cashierId       String?    @db.Char(36)
+  createdAt       DateTime   @default(now()) @db.DateTime(3)
+  updatedAt       DateTime   @updatedAt @db.DateTime(3)
+
+  cashier   User?               @relation(fields: [cashierId], references: [id], onDelete: Restrict)
+  items     SaleItem[]
+  payments  Payment[]
+  movements InventoryMovement[]
+
+  @@index([soldAt])
+  @@index([status, soldAt])
+  @@map("sales")
+}
+
+/// One product on a sale, with its name, SKU, package and prices as they were at the time of sale.
+model SaleItem {
+  id          String  @id @default(uuid()) @db.Char(36)
+  saleId      String  @db.Char(36)
+  productId   String  @db.Char(36)
+  productName String  @db.VarChar(120)
+  sku         String  @db.VarChar(24)
+  /// Package size as sold, for example "1 L"; null for products without one.
+  packaging   String? @db.VarChar(20)
+  quantity    Int
+  unitPrice   Decimal @db.Decimal(12, 2)
+  /// Average cost per unit across the batches the units were taken from.
+  unitCost    Decimal @db.Decimal(12, 2)
+  lineTotal   Decimal @db.Decimal(12, 2)
+
+  sale        Sale                 @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  product     Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
+  allocations SaleItemAllocation[]
+
+  @@index([saleId])
+  @@index([productId])
+  @@map("sale_items")
+}
+
+/// Units of one sale item taken from one batch (earliest expiry first), with that batch's cost.
+/// This is what makes cost of goods sold exact and lets a refund return units to the right batch.
+model SaleItemAllocation {
+  id          String    @id @default(uuid()) @db.Char(36)
+  saleItemId  String    @db.Char(36)
+  batchId     String    @db.Char(36)
+  batchNumber String?   @db.VarChar(30)
+  expiryDate  DateTime? @db.Date
+  quantity    Int
+  unitCost    Decimal   @db.Decimal(12, 2)
+
+  saleItem SaleItem     @relation(fields: [saleItemId], references: [id], onDelete: Restrict)
+  batch    ProductBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+
+  @@unique([saleItemId, batchId])
+  @@map("sale_item_allocations")
+}
+
+enum PaymentMethod {
+  CASH
+  MOMO
+}
+
+enum PaymentStatus {
+  CONFIRMED
+  REVERSED
+}
+
+/// Cash or Mobile Money only. Mobile Money is confirmed by hand by the owner; there is no gateway.
+model Payment {
+  id            String        @id @default(uuid()) @db.Char(36)
+  saleId        String        @db.Char(36)
+  method        PaymentMethod
+  amount        Decimal       @db.Decimal(12, 2)
+  status        PaymentStatus @default(CONFIRMED)
+  /// MoMo transaction ID or a short note.
+  reference     String?       @db.VarChar(64)
+  paidAt        DateTime      @db.DateTime(3)
+  confirmedById String?       @db.Char(36)
+  createdAt     DateTime      @default(now()) @db.DateTime(3)
+
+  sale        Sale  @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  confirmedBy User? @relation(fields: [confirmedById], references: [id], onDelete: Restrict)
+
+  /// One payment per method per sale.
+  @@unique([saleId, method])
+  /// The same MoMo transaction ID cannot be recorded twice (rows without a reference are not affected).
+  @@unique([method, reference])
+  @@index([paidAt])
+  @@map("payments")
+}
+
+/// ---------------------------------------------------------------- Stock ledger
+
+/// How a movement changed stock. Adjustments carry their category in adjustmentType and always a reason.
+enum MovementType {
+  STOCK_RECEIVED
+  STOCK_ADJUSTMENT_INCREASE
+  STOCK_ADJUSTMENT_DECREASE
+  /// Reserved for completed sales (point of sale milestone).
+  SALE
+  /// Reserved for controlled corrections that compensate an earlier movement; never an edit of it.
+  REVERSAL
+}
+
+enum AdjustmentType {
+  DAMAGED
+  EXPIRED
+  LOST
+  CORRECTION
+  RETURNED
+  OTHER
+}
+
+/// Append-only stock ledger: receiving, adjustments, sales and reversals. Rows are never edited or
+/// deleted; a mistake is corrected by a new REVERSAL or ADJUSTMENT row.
+model InventoryMovement {
+  id               String          @id @default(uuid()) @db.Char(36)
+  productId        String          @db.Char(36)
+  batchId          String?         @db.Char(36)
+  type             MovementType
+  adjustmentType   AdjustmentType?
+  quantityIn       Int             @default(0)
+  quantityOut      Int             @default(0)
+  /// The product's total on hand before and after this movement.
+  previousStock    Int
+  newStock         Int
+  /// The operation it belongs to: GRN-0007, ADJ-0003, a sale's receipt number.
+  reference        String          @db.VarChar(32)
+  saleId           String?         @db.Char(36)
+  /// Receiving only: plain-text supplier and invoice reference (there are no supplier records).
+  supplierName     String?         @db.VarChar(120)
+  invoiceReference String?         @db.VarChar(60)
+  /// Receiving only: what one unit of this delivery cost. Kept per delivery, so cost history is never lost
+  /// when a batch's cost becomes the average of several deliveries.
+  unitCost         Decimal?        @db.Decimal(12, 2)
+  /// Adjustments: why (required). Receiving: the delivery notes.
+  reason           String?         @db.VarChar(300)
+  actorId          String?         @db.Char(36)
+  occurredAt       DateTime        @db.DateTime(3)
+  createdAt        DateTime        @default(now()) @db.DateTime(3)
+
+  product Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  batch   ProductBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  sale    Sale?         @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  actor   User?         @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([productId, occurredAt])
+  @@index([occurredAt])
+  @@index([reference])
+  @@index([type, occurredAt])
+  @@map("inventory_movements")
+}
+
+/// Running numbers for document references (GRN-0001, ADJ-0001). One row per series, locked while a
+/// number is taken, so two operations can never get the same reference.
+model DocumentCounter {
+  name  String @id @db.VarChar(20)
+  value Int
+
+  @@map("document_counters")
+}
+
+/// ---------------------------------------------------------------- Audit
+
+enum AuditOutcome {
+  SUCCESS
+  FAILURE
+}
+
+/// Important events (sign-ins, product changes, stock and sales operations, settings, backups).
+/// Never holds passwords, tokens or other secrets.
+model AuditLog {
+  id         BigInt       @id @default(autoincrement())
+  occurredAt DateTime     @default(now()) @db.DateTime(3)
+  actorId    String?      @db.Char(36)
+  action     String       @db.VarChar(64)
+  entityType String?      @db.VarChar(40)
+  entityId   String?      @db.VarChar(64)
+  outcome    AuditOutcome
+  /// Short, non-sensitive context such as a reason code.
+  details    Json?
+  requestId  String?      @db.VarChar(36)
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([occurredAt])
+  @@index([action, occurredAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}

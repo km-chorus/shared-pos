@@ -1,21 +1,28 @@
-// Shared schema for both editions. Each installation runs it against its own MySQL database
-// (drug_store_db or agro_chemicals_db); the two businesses never share a database.
+// Shared schema for every edition. Each installation keeps its own SQLite database file in the app's data folder
+// (drug-store.db, agro-chemicals.db or supermarket.db); the businesses never share a database. SQLite replaced MySQL
+// on 2026-11-28 (the MySQL schema and migrations are kept in ../mysql-legacy for the migration tool).
 //
 // Conventions
-// - Money is DECIMAL(12,2), never a floating-point type. Package sizes are DECIMAL(10,3).
-// - Quantities are whole units (INT): packs, bottles, bags.
-// - Financial and inventory history is never deleted: foreign keys use RESTRICT, and the application
-//   records corrections as new rows (reversals, adjustments) instead of editing or deleting old ones.
-// - Rules Prisma cannot express (no negative stock or prices, one settings row) are CHECK constraints
-//   added by hand in the migration SQL. Prisma does not manage CHECK constraints, so later migrations
-//   leave them in place.
+// - Money is Decimal (two decimal places, checked by the API); package sizes three. Prisma maps Decimal to SQLite's
+//   DECIMAL (numeric affinity); sums in SQL are rounded to two places.
+// - Quantities are whole units (Int): packs, bottles, bags.
+// - Financial and inventory history is never deleted: foreign keys use RESTRICT (SQLite enforces them: Prisma turns
+//   foreign_keys on), and the application records corrections as new rows instead of editing or deleting old ones.
+// - Rules Prisma cannot express (no negative stock or prices, one settings row) are CHECK constraints written by hand
+//   into each table's CREATE TABLE in the migration SQL. SQLite cannot add a CHECK to an existing table, and Prisma
+//   rebuilds a table (new table, copy, drop) for many changes: a migration that rebuilds a table must repeat its CHECKs.
+// - Text lengths that MySQL enforced with VARCHAR(n) are enforced by the API's validation (SQLite has no length limit).
+// - Names, batch numbers and Mobile Money references compare without regard to case (COLLATE NOCASE, written into the
+//   migration SQL like the CHECKs; scripts/make-sqlite-baseline.mjs lists them), as they did on MySQL.
+// - Date-times are stored as milliseconds since 1970 (UTC); date-only fields (expiry) as midnight UTC. Raw SQL compares
+//   them as numbers (apps/api/src/database/sql.ts).
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "mysql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
@@ -24,6 +31,7 @@ datasource db {
 enum Edition {
   DRUG_STORE
   AGRO_CHEMICALS
+  SUPERMARKET
 }
 
 enum UserRole {
@@ -37,22 +45,22 @@ enum AccountStatus {
 
 /// The owner account. The initial release has exactly one owner; there is no user management.
 model User {
-  id                String        @id @default(uuid()) @db.Char(36)
-  username          String        @unique @db.VarChar(64)
-  displayName       String        @db.VarChar(120)
+  id                String        @id @default(uuid())
+  username          String        @unique
+  displayName       String
   /// scrypt hash in a self-describing format; never returned by the API.
-  passwordHash      String        @db.VarChar(255)
+  passwordHash      String
   role              UserRole      @default(OWNER)
   /// "owner" for the owner account. Unique, so the database itself refuses a second owner.
-  ownerSlot         String?       @unique @db.VarChar(16)
+  ownerSlot         String?       @unique
   status            AccountStatus @default(ACTIVE)
   /// Consecutive failed sign-ins; reset on success. Drives the temporary lock-out.
   failedLoginCount  Int           @default(0)
-  lockedUntil       DateTime?     @db.DateTime(3)
-  lastLoginAt       DateTime?     @db.DateTime(3)
-  passwordChangedAt DateTime      @default(now()) @db.DateTime(3)
-  createdAt         DateTime      @default(now()) @db.DateTime(3)
-  updatedAt         DateTime      @updatedAt @db.DateTime(3)
+  lockedUntil       DateTime?
+  lastLoginAt       DateTime?
+  passwordChangedAt DateTime      @default(now())
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
 
   sessions          Session[]
   auditLogs         AuditLog[]
@@ -66,15 +74,15 @@ model User {
 /// A signed-in session. Only a SHA-256 hash of the token is stored, so a copy of the database cannot be
 /// used to sign in. Sessions end by idle timeout, absolute expiry or revocation (log out, restart).
 model Session {
-  id           String    @id @default(uuid()) @db.Char(36)
-  userId       String    @db.Char(36)
-  tokenHash    String    @unique @db.Char(64)
-  createdAt    DateTime  @default(now()) @db.DateTime(3)
-  lastSeenAt   DateTime  @default(now()) @db.DateTime(3)
+  id           String    @id @default(uuid())
+  userId       String
+  tokenHash    String    @unique
+  createdAt    DateTime  @default(now())
+  lastSeenAt   DateTime  @default(now())
   /// Absolute end of the session, whatever the activity.
-  expiresAt    DateTime  @db.DateTime(3)
-  revokedAt    DateTime? @db.DateTime(3)
-  revokeReason String?   @db.VarChar(40)
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  revokeReason String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
@@ -89,19 +97,19 @@ model Session {
 model BusinessSettings {
   id           Int      @id @default(1)
   edition      Edition
-  businessName String   @db.VarChar(80)
-  address      String?  @db.VarChar(160)
-  phone        String?  @db.VarChar(20)
-  email        String?  @db.VarChar(120)
-  gpsAddress   String?  @db.VarChar(12)
+  businessName String
+  address      String?
+  phone        String?
+  email        String?
+  gpsAddress   String?
   /// Small logo image as a data URL (validated size limit in the API).
-  logoDataUrl  String?  @db.MediumText
-  currencyCode String   @default("GHS") @db.Char(3)
-  timeZone     String   @default("Africa/Accra") @db.VarChar(40)
+  logoDataUrl  String?
+  currencyCode String   @default("GHS")
+  timeZone     String   @default("Africa/Accra")
   /// Receipt, sales, inventory and backup preferences, validated by the API's Zod schema.
   preferences  Json
-  createdAt    DateTime @default(now()) @db.DateTime(3)
-  updatedAt    DateTime @updatedAt @db.DateTime(3)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   @@map("business_settings")
 }
@@ -116,49 +124,61 @@ enum ProductStatus {
 /// One table for both editions. Shared columns apply to every product; the Drug Store and
 /// Agro-Chemicals columns are nullable and are allowed or required by the edition's validation.
 model Product {
-  id                  String        @id @default(uuid()) @db.Char(36)
-  name                String        @db.VarChar(120)
-  sku                 String        @unique @db.VarChar(24)
-  barcode             String?       @unique @db.VarChar(14)
-  brand               String?       @db.VarChar(80)
-  manufacturer        String?       @db.VarChar(120)
-  description         String?       @db.VarChar(500)
-  costPrice           Decimal       @db.Decimal(12, 2)
-  sellingPrice        Decimal       @db.Decimal(12, 2)
-  wholesalePrice      Decimal?      @db.Decimal(12, 2)
-  minimumSellingPrice Decimal?      @db.Decimal(12, 2)
-  taxSetting          String        @default("not-configured") @db.VarChar(20)
+  id                  String        @id @default(uuid())
+  name                String
+  sku                 String        @unique
+  barcode             String?       @unique
+  brand               String?
+  manufacturer        String?
+  description         String?
+  costPrice           Decimal
+  sellingPrice        Decimal
+  wholesalePrice      Decimal?
+  minimumSellingPrice Decimal?
+  taxSetting          String        @default("not-configured")
   /// The unit stock is counted and sold in (Pack, Bottle, Bag…); allowed values depend on the edition.
-  unit                String        @db.VarChar(16)
+  unit                String
   reorderLevel        Int
   minimumStockLevel   Int           @default(0)
   trackBatches        Boolean       @default(true)
   trackExpiry         Boolean       @default(true)
   status              ProductStatus @default(ACTIVE)
   /// What one package holds, for example 1 L or 50 kg. Stock still counts whole packages.
-  packagingAmount     Decimal?      @db.Decimal(10, 3)
-  packagingUnit       String?       @db.VarChar(4)
+  packagingAmount     Decimal?
+  packagingUnit       String?
+
+  /// Product photo (Supermarket edition). The files live in the app's data folder (uploads/products), named
+  /// by the SHA-256 of the stored JPEG; only their names and details are kept here. Null: no photo.
+  imageFileName      String?
+  imageThumbFileName String?
+  imageSha256        String?
+  /// image/jpeg, image/png or image/webp, as the picture's content showed when it was stored.
+  imageMimeType      String?
+  imageWidth         Int?
+  imageHeight        Int?
+  imageBytes         Int?
+  imageUpdatedAt     DateTime?
 
   // Drug Store
-  genericName       String? @db.VarChar(120)
-  dosageForm        String? @db.VarChar(20)
-  dosageStrength    String? @db.VarChar(40)
-  packSize          String? @db.VarChar(60)
+  genericName       String?
+  dosageForm        String?
+  dosageStrength    String?
+  packSize          String?
   unitsPerPack      Int?
-  prescriptionClass String? @db.VarChar(20)
+  prescriptionClass String?
 
   // Agro-Chemicals
-  productType      String? @db.VarChar(20)
-  activeIngredient String? @db.VarChar(80)
-  concentration    String? @db.VarChar(40)
-  formulation      String? @db.VarChar(20)
+  productType      String?
+  activeIngredient String?
+  concentration    String?
+  formulation      String?
   /// Fertilizer nutrient grade, for example NPK 15-15-15.
-  nutrientGrade    String? @db.VarChar(40)
+  nutrientGrade    String?
   /// Target pests or weeds, crops, or seed variety.
-  application      String? @db.VarChar(120)
+  application      String?
 
-  createdAt DateTime @default(now()) @db.DateTime(3)
-  updatedAt DateTime @updatedAt @db.DateTime(3)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   batches   ProductBatch[]
   saleItems SaleItem[]
@@ -188,30 +208,30 @@ enum BatchStatus {
 
 /// One received lot of a product. Products without batch tracking keep a single batch row with no number.
 model ProductBatch {
-  id                String      @id @default(uuid()) @db.Char(36)
-  productId         String      @db.Char(36)
+  id                String      @id @default(uuid())
+  productId         String
   /// Null only for products that do not track batches.
-  batchNumber       String?     @db.VarChar(30)
+  batchNumber       String?
   /// Units on the delivery that created the batch. Never changes afterwards.
   initialQuantity   Int         @default(0)
   /// Everything ever received into the batch (later deliveries of the same lot add to it).
   quantityReceived  Int
   quantityRemaining Int
-  manufactureDate   DateTime?   @db.Date
+  manufactureDate   DateTime?
   /// Null when the product does not track expiry.
-  expiryDate        DateTime?   @db.Date
+  expiryDate        DateTime?
   /// What one unit of this lot cost; inventory value and cost of goods sold use it.
-  unitCost          Decimal     @db.Decimal(12, 2)
+  unitCost          Decimal
   /// Batch-specific selling price; null means the product's selling price applies.
-  sellingPrice      Decimal?    @db.Decimal(12, 2)
+  sellingPrice      Decimal?
   /// Plain-text supplier of the delivery that created the batch (there are no supplier records).
-  supplierName      String?     @db.VarChar(120)
+  supplierName      String?
   status            BatchStatus @default(ACTIVE)
-  receivedAt        DateTime    @db.DateTime(3)
+  receivedAt        DateTime
   /// Incremented on every change; updates check it to refuse stale writes.
   version           Int         @default(0)
-  createdAt         DateTime    @default(now()) @db.DateTime(3)
-  updatedAt         DateTime    @updatedAt @db.DateTime(3)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
 
   product     Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
   movements   InventoryMovement[]
@@ -240,21 +260,21 @@ enum SaleStatus {
 /// A sale with the totals as they were charged. Amounts never change afterwards; refunds and
 /// cancellations are recorded as status changes plus reversing inventory movements.
 model Sale {
-  id              String     @id @default(uuid()) @db.Char(36)
-  receiptNumber   String     @unique @db.VarChar(20)
+  id              String     @id @default(uuid())
+  receiptNumber   String     @unique
   /// Chosen once per checkout by the client; a repeated submission is refused, so a double click
   /// cannot record the same sale (and its payment) twice.
-  clientRequestId String     @unique @db.Char(36)
+  clientRequestId String     @unique
   status          SaleStatus @default(COMPLETED)
-  soldAt          DateTime   @db.DateTime(3)
-  subtotal        Decimal    @db.Decimal(12, 2)
-  discountTotal   Decimal    @default(0) @db.Decimal(12, 2)
-  totalAmount     Decimal    @db.Decimal(12, 2)
-  amountReceived  Decimal    @db.Decimal(12, 2)
-  changeGiven     Decimal    @default(0) @db.Decimal(12, 2)
-  cashierId       String?    @db.Char(36)
-  createdAt       DateTime   @default(now()) @db.DateTime(3)
-  updatedAt       DateTime   @updatedAt @db.DateTime(3)
+  soldAt          DateTime
+  subtotal        Decimal
+  discountTotal   Decimal    @default(0)
+  totalAmount     Decimal
+  amountReceived  Decimal
+  changeGiven     Decimal    @default(0)
+  cashierId       String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   cashier   User?               @relation(fields: [cashierId], references: [id], onDelete: Restrict)
   items     SaleItem[]
@@ -268,18 +288,18 @@ model Sale {
 
 /// One product on a sale, with its name, SKU, package and prices as they were at the time of sale.
 model SaleItem {
-  id          String  @id @default(uuid()) @db.Char(36)
-  saleId      String  @db.Char(36)
-  productId   String  @db.Char(36)
-  productName String  @db.VarChar(120)
-  sku         String  @db.VarChar(24)
+  id          String  @id @default(uuid())
+  saleId      String
+  productId   String
+  productName String
+  sku         String
   /// Package size as sold, for example "1 L"; null for products without one.
-  packaging   String? @db.VarChar(20)
+  packaging   String?
   quantity    Int
-  unitPrice   Decimal @db.Decimal(12, 2)
+  unitPrice   Decimal
   /// Average cost per unit across the batches the units were taken from.
-  unitCost    Decimal @db.Decimal(12, 2)
-  lineTotal   Decimal @db.Decimal(12, 2)
+  unitCost    Decimal
+  lineTotal   Decimal
 
   sale        Sale                 @relation(fields: [saleId], references: [id], onDelete: Restrict)
   product     Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
@@ -293,13 +313,13 @@ model SaleItem {
 /// Units of one sale item taken from one batch (earliest expiry first), with that batch's cost.
 /// This is what makes cost of goods sold exact and lets a refund return units to the right batch.
 model SaleItemAllocation {
-  id          String    @id @default(uuid()) @db.Char(36)
-  saleItemId  String    @db.Char(36)
-  batchId     String    @db.Char(36)
-  batchNumber String?   @db.VarChar(30)
-  expiryDate  DateTime? @db.Date
+  id          String    @id @default(uuid())
+  saleItemId  String
+  batchId     String
+  batchNumber String?
+  expiryDate  DateTime?
   quantity    Int
-  unitCost    Decimal   @db.Decimal(12, 2)
+  unitCost    Decimal
 
   saleItem SaleItem     @relation(fields: [saleItemId], references: [id], onDelete: Restrict)
   batch    ProductBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
@@ -320,16 +340,16 @@ enum PaymentStatus {
 
 /// Cash or Mobile Money only. Mobile Money is confirmed by hand by the owner; there is no gateway.
 model Payment {
-  id            String        @id @default(uuid()) @db.Char(36)
-  saleId        String        @db.Char(36)
+  id            String        @id @default(uuid())
+  saleId        String
   method        PaymentMethod
-  amount        Decimal       @db.Decimal(12, 2)
+  amount        Decimal
   status        PaymentStatus @default(CONFIRMED)
   /// MoMo transaction ID or a short note.
-  reference     String?       @db.VarChar(64)
-  paidAt        DateTime      @db.DateTime(3)
-  confirmedById String?       @db.Char(36)
-  createdAt     DateTime      @default(now()) @db.DateTime(3)
+  reference     String?
+  paidAt        DateTime
+  confirmedById String?
+  createdAt     DateTime      @default(now())
 
   sale        Sale  @relation(fields: [saleId], references: [id], onDelete: Restrict)
   confirmedBy User? @relation(fields: [confirmedById], references: [id], onDelete: Restrict)
@@ -367,9 +387,9 @@ enum AdjustmentType {
 /// Append-only stock ledger: receiving, adjustments, sales and reversals. Rows are never edited or
 /// deleted; a mistake is corrected by a new REVERSAL or ADJUSTMENT row.
 model InventoryMovement {
-  id               String          @id @default(uuid()) @db.Char(36)
-  productId        String          @db.Char(36)
-  batchId          String?         @db.Char(36)
+  id               String          @id @default(uuid())
+  productId        String
+  batchId          String?
   type             MovementType
   adjustmentType   AdjustmentType?
   quantityIn       Int             @default(0)
@@ -378,19 +398,19 @@ model InventoryMovement {
   previousStock    Int
   newStock         Int
   /// The operation it belongs to: GRN-0007, ADJ-0003, a sale's receipt number.
-  reference        String          @db.VarChar(32)
-  saleId           String?         @db.Char(36)
+  reference        String
+  saleId           String?
   /// Receiving only: plain-text supplier and invoice reference (there are no supplier records).
-  supplierName     String?         @db.VarChar(120)
-  invoiceReference String?         @db.VarChar(60)
+  supplierName     String?
+  invoiceReference String?
   /// Receiving only: what one unit of this delivery cost. Kept per delivery, so cost history is never lost
   /// when a batch's cost becomes the average of several deliveries.
-  unitCost         Decimal?        @db.Decimal(12, 2)
+  unitCost         Decimal?
   /// Adjustments: why (required). Receiving: the delivery notes.
-  reason           String?         @db.VarChar(300)
-  actorId          String?         @db.Char(36)
-  occurredAt       DateTime        @db.DateTime(3)
-  createdAt        DateTime        @default(now()) @db.DateTime(3)
+  reason           String?
+  actorId          String?
+  occurredAt       DateTime
+  createdAt        DateTime        @default(now())
 
   product Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
   batch   ProductBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
@@ -407,7 +427,7 @@ model InventoryMovement {
 /// Running numbers for document references (GRN-0001, ADJ-0001). One row per series, locked while a
 /// number is taken, so two operations can never get the same reference.
 model DocumentCounter {
-  name  String @id @db.VarChar(20)
+  name  String @id
   value Int
 
   @@map("document_counters")
@@ -423,16 +443,17 @@ enum AuditOutcome {
 /// Important events (sign-ins, product changes, stock and sales operations, settings, backups).
 /// Never holds passwords, tokens or other secrets.
 model AuditLog {
-  id         BigInt       @id @default(autoincrement())
-  occurredAt DateTime     @default(now()) @db.DateTime(3)
-  actorId    String?      @db.Char(36)
-  action     String       @db.VarChar(64)
-  entityType String?      @db.VarChar(40)
-  entityId   String?      @db.VarChar(64)
+  /// SQLite's own row number (64-bit). It was BIGINT on MySQL; the migration tool carries every number across.
+  id         Int          @id @default(autoincrement())
+  occurredAt DateTime     @default(now())
+  actorId    String?
+  action     String
+  entityType String?
+  entityId   String?
   outcome    AuditOutcome
   /// Short, non-sensitive context such as a reason code.
   details    Json?
-  requestId  String?      @db.VarChar(36)
+  requestId  String?
 
   actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
 
@@ -440,4 +461,22 @@ model AuditLog {
   @@index([action, occurredAt])
   @@index([entityType, entityId])
   @@map("audit_logs")
+}
+
+/// ---------------------------------------------------------------- This copy of the database
+
+/// Who this database is, for a future synchronisation between devices (docs/FUTURE_SYNC_ARCHITECTURE.md). One row,
+/// written by the local service the first time it uses the database. Nothing is synchronised in this release.
+model Installation {
+  id          Int      @id @default(1)
+  /// The business data's identity: made with the database and kept by backups and restores.
+  databaseId  String
+  /// The device using this file: made with the database and replaced when a backup is restored on another device,
+  /// so two devices never share an identity.
+  deviceId    String
+  createdAt   DateTime @default(now())
+  /// When this device began using the file (creation, or the restore that brought the data here).
+  deviceSince DateTime @default(now())
+
+  @@map("installation")
 }

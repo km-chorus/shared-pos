@@ -8,13 +8,13 @@ import { desktop, usable } from './harness.js';
 
 /**
  * Batch and expiry along the whole desktop path except Electron itself (see harness.ts): the renderer's
- * batch module, main's bridge, the real API and MySQL. Dates are relative to today, as the screens see them.
+ * batch module, main's bridge, the real API and SQLite. Dates are relative to today, as the screens see them.
  */
 const iso = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const today = iso(0);
 const view = { search: '', status: 'all' as const, productId: '', dateField: 'expiry' as const, from: '', to: '', includeEmpty: false, sortKey: 'expiryDate' as const, sortDirection: 'asc' as const, page: 1, pageSize: 10 };
 
-describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store batches: renderer → bridge → API → MySQL', () => {
+describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store batches: renderer → bridge → API → SQLite', () => {
   let app: Awaited<ReturnType<typeof desktop>>;
   beforeAll(async () => { app = await desktop(process.env.TEST_DATABASE_URL!, 'drug_store', 4392); });
   afterAll(async () => { await app.close(); });
@@ -73,7 +73,7 @@ describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store batches: ren
   });
 });
 
-describe.skipIf(!usable(process.env.TEST_AGRO_DATABASE_URL))('Agro-Chemicals batches: renderer → bridge → API → MySQL', () => {
+describe.skipIf(!usable(process.env.TEST_AGRO_DATABASE_URL))('Agro-Chemicals batches: renderer → bridge → API → SQLite', () => {
   let app: Awaited<ReturnType<typeof desktop>>;
   beforeAll(async () => { app = await desktop(process.env.TEST_AGRO_DATABASE_URL!, 'agro_chemicals', 4391); });
   afterAll(async () => { await app.close(); });

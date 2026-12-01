@@ -97,3 +97,41 @@
 .list-bar .filter-type + .filter-search { margin-left: 0; }
 .list-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 16px; color: var(--negative); }
 .list-error p { flex: 1; min-width: 240px; }
+
+/* ---------- Photo grid (Supermarket edition) ---------- */
+.product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); gap: 16px; margin: 0; padding: 16px; list-style: none; }
+.product-card { display: flex; height: 100%; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-card); color: var(--text); background: var(--surface); text-decoration: none; transition: border-color 120ms ease, box-shadow 120ms ease; }
+.product-card:hover { border-color: var(--accent-border); box-shadow: 0 4px 14px rgb(20 26 36 / 7%); }
+.product-card:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+.product-card-photo { display: block; aspect-ratio: 1 / 1; padding: 14px; border-bottom: 1px solid var(--rule); background: #ffffff; }
+.product-card-photo .product-photo.is-placeholder { border-radius: 8px; font-size: 30px; }
+.product-card-body { display: flex; flex: 1; flex-direction: column; gap: 6px; padding: 12px 14px 14px; }
+.product-card-name { display: -webkit-box; overflow: hidden; min-height: 40px; font-size: 14px; font-weight: 500; line-height: 20px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.product-card-price { margin-top: auto; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+.product-card-unit { color: var(--muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+.product-card-stock { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.product-card-stock::before { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--positive); content: ''; }
+.product-card-stock.is-warning { color: var(--warning-ink); }
+.product-card-stock.is-warning::before { background: #d97706; }
+.product-card-stock.is-danger { color: var(--negative); }
+.product-card-stock.is-danger::before { background: var(--negative); }
+.product-card-stock.is-muted::before { background: var(--faint); }
+.product-card.is-inactive .product-card-photo, .product-card.is-inactive .product-card-name { opacity: 0.55; }
+.product-card.is-skeleton { gap: 10px; padding-bottom: 14px; }
+.product-card.is-skeleton .product-card-photo { width: 100%; height: auto; border-radius: 0; }
+.product-card-line { width: 75%; margin: 0 14px; }
+.product-card-line.is-short { width: 40%; }
+.product-grid-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 48px 24px; color: var(--muted); text-align: center; }
+.product-grid-empty-title { color: var(--text); font-size: var(--fs-section); font-weight: 600; }
+
+/* Photo on the product form and the details page */
+.photo-field-row { display: flex; align-items: flex-start; gap: 20px; }
+.photo-field-preview { display: block; width: 148px; height: 148px; flex: none; overflow: hidden; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-card); background: #ffffff; }
+.photo-field-actions { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
+.photo-field-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.details-photo { height: 240px; margin: -4px 0 16px; padding: 16px; border: 1px solid var(--rule); border-radius: var(--radius-card); background: #ffffff; }
+.details-photo .product-photo.is-placeholder { border-radius: 8px; font-size: 40px; }
+.product-card-item { position: relative; }
+.product-card-code { overflow: hidden; color: var(--faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.product-card-edit { position: absolute; top: 8px; right: 8px; color: var(--muted); background: rgb(255 255 255 / 92%); box-shadow: 0 1px 2px rgb(20 26 36 / 10%); opacity: 0; transition: opacity 120ms ease; }
+.product-card-item:hover .product-card-edit, .product-card-edit:focus-visible { opacity: 1; }

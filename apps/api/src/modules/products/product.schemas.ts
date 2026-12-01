@@ -4,7 +4,7 @@ import { PRODUCT_SORT_FIELDS } from '@pos/shared-types';
 import { money, positiveMoney, wholeNumber } from '../../validation/common.js';
 
 /**
- * Product input rules for both editions. They mirror the existing product forms (productValidation.ts and
+ * Product input rules for every edition. They mirror the existing product forms (productValidation.ts and
  * agroProductFields.ts in the renderer) so the server never trusts the form alone:
  * - every body is strict: unknown fields, including id, timestamps and the other edition's fields, are refused;
  * - the schema is chosen by the edition this installation runs, never by anything in the request;
@@ -13,6 +13,11 @@ import { money, positiveMoney, wholeNumber } from '../../validation/common.js';
 
 export const DRUG_UNITS = ['Pack', 'Box', 'Bottle', 'Strip', 'Sachet', 'Tube', 'Piece', 'Vial'] as const;
 export const AGRO_UNITS = ['Bottle', 'Jerrycan', 'Bag', 'Sachet', 'Packet', 'Tin', 'Carton', 'Drum', 'Piece'] as const;
+/**
+ * Supermarket (MartStock) units for Step 1: the unit stock is counted in. Selling units (packs, cartons) and
+ * weighed goods (g, ml as base units) come with Supermarket Step 3.
+ */
+export const SUPERMARKET_UNITS = ['Piece', 'Pack', 'Bottle', 'Can', 'Box', 'Carton', 'Bag', 'Sachet', 'Packet', 'Tin', 'Jar', 'Tube', 'Roll', 'Loaf', 'Dozen'] as const;
 export const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Suspension', 'Injection', 'Cream', 'Ointment', 'Drops', 'Sachet', 'Solution', 'Inhaler', 'Other'] as const;
 export const PRESCRIPTION_CLASSES = ['not-applicable', 'otc', 'pharmacy-only', 'prescription-only'] as const;
 export const TAX_SETTINGS = ['not-configured', 'exempt', 'taxable'] as const;
@@ -100,13 +105,15 @@ const statusField = { status: z.enum(['active', 'inactive']).default('active') }
 
 const drugObject = z.object({ ...sharedFields, ...drugFields, ...statusField }).strict();
 const agroObject = z.object({ ...sharedFields, ...agroFields, ...statusField }).strict();
+/** Supermarket: the shared fields only (categories, units and images are added in later Supermarket steps). */
+const supermarketObject = z.object({ ...sharedFields, ...statusField }).strict();
 
 type Issue = { path: string; message: string };
 const report = (context: z.RefinementCtx, issues: Issue[]) => {
   for (const issue of issues) context.addIssue({ code: z.ZodIssueCode.custom, path: [issue.path], message: issue.message });
 };
 
-function sharedRules(value: z.infer<typeof drugObject> | z.infer<typeof agroObject>, units: readonly string[], issues: Issue[]) {
+function sharedRules(value: z.infer<typeof drugObject> | z.infer<typeof agroObject> | z.infer<typeof supermarketObject>, units: readonly string[], issues: Issue[]) {
   if (!units.includes(value.unit)) issues.push({ path: 'unit', message: 'Choose a unit from the list.' });
   if (value.trackExpiry && !value.trackBatches) issues.push({ path: 'trackBatches', message: 'Batch tracking must be on to track expiry.' });
   // Compare in pesewas as integers, never as floating-point cedis.
@@ -120,6 +127,12 @@ function sharedRules(value: z.infer<typeof drugObject> | z.infer<typeof agroObje
 const drugProductSchema = drugObject.superRefine((value, context) => {
   const issues: Issue[] = [];
   sharedRules(value, DRUG_UNITS, issues);
+  report(context, issues);
+});
+
+const supermarketProductSchema = supermarketObject.superRefine((value, context) => {
+  const issues: Issue[] = [];
+  sharedRules(value, SUPERMARKET_UNITS, issues);
   report(context, issues);
 });
 
@@ -158,14 +171,20 @@ const agroProductSchema = agroObject
 
 export type DrugProductInput = z.infer<typeof drugProductSchema>;
 export type AgroProductInput = z.infer<typeof agroProductSchema>;
-export type ProductInput = DrugProductInput | AgroProductInput;
+export type SupermarketProductInput = z.infer<typeof supermarketProductSchema>;
+export type ProductInput = DrugProductInput | AgroProductInput | SupermarketProductInput;
 
-/** Full product rules for this installation's edition. Fields of the other edition are rejected as unknown. */
+/** Every edition's rules and editable fields, looked up by edition (never a two-way choice). */
+const PRODUCT_SCHEMAS = { 'drug-store': drugProductSchema, 'agro-chemicals': agroProductSchema, supermarket: supermarketProductSchema } as const;
+const PRODUCT_OBJECTS: Record<BusinessEdition, z.AnyZodObject> = { 'drug-store': drugObject, 'agro-chemicals': agroObject, supermarket: supermarketObject };
+
+/** Full product rules for this installation's edition. Fields of other editions are rejected as unknown. */
 export function productInputSchema(edition: 'drug-store'): typeof drugProductSchema;
 export function productInputSchema(edition: 'agro-chemicals'): typeof agroProductSchema;
-export function productInputSchema(edition: BusinessEdition): typeof drugProductSchema | typeof agroProductSchema;
+export function productInputSchema(edition: 'supermarket'): typeof supermarketProductSchema;
+export function productInputSchema(edition: BusinessEdition): typeof drugProductSchema | typeof agroProductSchema | typeof supermarketProductSchema;
 export function productInputSchema(edition: BusinessEdition) {
-  return edition === 'drug-store' ? drugProductSchema : agroProductSchema;
+  return PRODUCT_SCHEMAS[edition];
 }
 
 /**
@@ -197,11 +216,35 @@ export function productPatchSchema(edition: BusinessEdition) {
 
 /** The fields a client may edit in this edition (status excluded: it has its own endpoint). */
 export function editableProductFields(edition: BusinessEdition): ReadonlySet<string> {
-  const base = edition === 'drug-store' ? drugObject : agroObject;
-  return new Set(Object.keys(base.shape).filter((key) => key !== 'status'));
+  return new Set(Object.keys(PRODUCT_OBJECTS[edition].shape).filter((key) => key !== 'status'));
 }
 
 export const productStatusSchema = z.object({ status: z.enum(['active', 'inactive']) }).strict();
+
+/** Photo types and the extension each is stored under (decided by the picture's content, never its name). */
+export const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;
+
+/**
+ * A stored product photo, as Electron main reports it after writing the files. The names must be exactly the
+ * SHA-256 of the picture with the extension of its type ("<sha256>.webp", "<sha256>-thumb.webp"), so a name can
+ * never point anywhere but the photo folder, and the type always matches the name.
+ */
+export const productImageSchema = z
+  .object({
+    sha256: z.string().regex(/^[a-f0-9]{64}$/, 'Not a valid image checksum.'),
+    fileName: z.string().max(80),
+    thumbFileName: z.string().max(80),
+    mimeType: z.enum(Object.keys(IMAGE_TYPES) as [keyof typeof IMAGE_TYPES, ...Array<keyof typeof IMAGE_TYPES>], { errorMap: () => ({ message: 'Photos must be JPEG, PNG or WebP.' }) }),
+    width: z.number().int().min(1).max(1200),
+    height: z.number().int().min(1).max(1200),
+    bytes: z.number().int().min(1).max(5 * 1024 * 1024),
+  })
+  .strict()
+  .refine((value) => {
+    const ext = IMAGE_TYPES[value.mimeType];
+    return value.fileName === `${value.sha256}.${ext}` && value.thumbFileName === `${value.sha256}-thumb.${ext}`;
+  }, { message: 'The image file names do not match the image.', path: ['fileName'] });
+export type ProductImageBody = z.infer<typeof productImageSchema>;
 export const productIdParams = z.object({ id: z.string().uuid('Not a valid product id.') }).strict();
 
 export const MAX_PAGE_SIZE = 100;

@@ -13,8 +13,8 @@ import type { CompleteSaleInput, SaleListQuery } from './sales.schemas.js';
 /**
  * Completing a sale (point of sale) and reading sales back (Sales History, reports).
  *
- * One checkout is one transaction: lock every product on the cart (in id order, the same lock receiving,
- * adjustments and the allocator take), plan each line's batches earliest-expiry-first, price each batch
+ * One checkout is one transaction (it has the database to itself, as receiving, adjustments and the allocator
+ * do): read every product on the cart, plan each line's batches earliest-expiry-first, price each batch
  * (its own selling price, or the product's), check the payment, then write the sale, its items with their
  * batch allocations and costs, the payment, one SALE stock movement per batch and an audit entry. Any
  * failure rolls everything back: stock is never deducted without a recorded sale, and a sale is never
@@ -40,7 +40,7 @@ interface SalesServiceOptions {
   now?: () => Date;
 }
 
-const RECEIPT_PREFIX: Record<BusinessEdition, string> = { 'drug-store': 'DS', 'agro-chemicals': 'AG' };
+const RECEIPT_PREFIX: Record<BusinessEdition, string> = { 'drug-store': 'DS', 'agro-chemicals': 'AG', supermarket: 'SM' };
 
 /** Cedis as whole pesewas, so totals and change are exact. */
 const pesewas = (amount: Prisma.Decimal.Value) => new Prisma.Decimal(amount).times(100).toDecimalPlaces(0).toNumber();
@@ -234,9 +234,9 @@ export class SalesService {
     return sale.id;
   }
 
-  /** DS-000001 (Drug Store) or AG-000001 (Agro-Chemicals). The counter row stays locked until commit. */
+  /** DS-000001 (Drug Store), AG-000001 (Agro-Chemicals) or SM-000001 (Supermarket). Counted inside the checkout transaction. */
   private async nextReceipt(tx: Tx): Promise<string> {
-    await tx.$executeRaw`INSERT INTO document_counters (name, value) VALUES ('RECEIPT', 1) ON DUPLICATE KEY UPDATE value = value + 1`;
+    await tx.$executeRaw`INSERT INTO document_counters (name, value) VALUES ('RECEIPT', 1) ON CONFLICT(name) DO UPDATE SET value = value + 1`;
     const [row] = await tx.$queryRaw<Array<{ value: number }>>`SELECT value FROM document_counters WHERE name = 'RECEIPT'`;
     return `${RECEIPT_PREFIX[this.options.edition]}-${String(row!.value).padStart(6, '0')}`;
   }

@@ -1,8 +1,8 @@
-/** The two business editions. Kebab-case ids are used throughout the application code and the renderer URL. */
-export type BusinessEdition = 'drug-store' | 'agro-chemicals';
+/** The business editions. Kebab-case ids are used throughout the application code and the renderer URL. */
+export type BusinessEdition = 'drug-store' | 'agro-chemicals' | 'supermarket';
 
 /** How BUSINESS_EDITION is written in configuration files (.env). */
-export type BusinessEditionSetting = 'drug_store' | 'agro_chemicals';
+export type BusinessEditionSetting = 'drug_store' | 'agro_chemicals' | 'supermarket';
 
 /**
  * Database state as reported by the health check. Never contains connection details.
@@ -62,6 +62,21 @@ export interface RuntimeStatus {
   edition: BusinessEdition;
   api: 'online' | 'offline';
   database: DatabaseHealth;
+  /** The internet as the API's network monitor last found it; null when the API is not answering. */
+  internet: NetworkStatusDto | null;
+}
+
+/**
+ * Internet access, checked by the local API (GET /api/v1/network/status), never by the page.
+ * online: Google's check addresses answer. offline: no network adapter is connected.
+ * connection-error: an adapter is connected but the internet is not reachable (no-internet) or a sign-in page is
+ * in the way (captive-portal). checking: before the first result.
+ */
+export interface NetworkStatusDto {
+  state: 'online' | 'offline' | 'checking' | 'connection-error';
+  reason: 'no-network' | 'no-internet' | 'captive-portal' | null;
+  checkedAt: string | null;
+  changedAt: string | null;
 }
 
 /** The signed-in owner as the API returns it. Never includes the password hash or session token. */
@@ -122,8 +137,44 @@ export interface ProductDto {
   formulation: string | null;
   nutrientGrade: string | null;
   application: string | null;
+  /**
+   * The product photo, or null. Only file names: the window shows them through Electron main's
+   * pos-image: address, which serves nothing but the app's own product-images folder.
+   */
+  image: ProductImageDto | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ProductImageDto {
+  /** <sha256>.jpg, .png or .webp, at most 1200 px on the longest side. */
+  fileName: string;
+  /** <sha256>-thumb.<same extension>, at most 320 px. */
+  thumbFileName: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  updatedAt: string;
+}
+
+/** A photo the owner just chose: a one-time token for saving it with a product, and addresses to preview it. */
+export interface ChosenPhoto {
+  token: string;
+  url: string;
+  thumbUrl: string;
+  width: number;
+  height: number;
+}
+
+/** What Electron main sends after storing a photo (PUT /api/v1/products/:id/image). */
+export interface ProductImageInput {
+  sha256: string;
+  fileName: string;
+  thumbFileName: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  bytes: number;
 }
 
 export const PRODUCT_SORT_FIELDS = ['name', 'sku', 'sellingPrice', 'createdAt', 'updatedAt'] as const;
@@ -670,7 +721,12 @@ export interface SalesOverviewDto {
 export type BackupKindValue = 'daily' | 'monthly' | 'pre-restore';
 export type VerificationLevel = 'created' | 'integrity-verified' | 'restore-tested' | 'failed';
 export type UsbCopyStatus = 'not-configured' | 'pending' | 'copied' | 'failed';
-export type CloudUploadStatus = 'not-configured' | 'pending' | 'uploading' | 'uploaded' | 'failed';
+/**
+ * A backup's Google Drive upload. pending: waiting its turn; uploading: in progress; paused: interrupted because the
+ * internet went away (resumes from where it stopped); failed: will be retried automatically unless the message says
+ * otherwise; auth-required: waiting for Google Drive to be connected again; uploaded: in Drive and checked.
+ */
+export type CloudUploadStatus = 'not-configured' | 'pending' | 'uploading' | 'paused' | 'uploaded' | 'failed' | 'auth-required';
 
 export interface BackupSummaryDto {
   id: string;
@@ -702,9 +758,9 @@ export interface BackupStatusDto {
   /** A recovery password has been set and its key is loaded: backups can run. */
   keyReady: boolean;
   keyId: string | null;
-  /** mysqldump and mysql were found. */
+  /** Backups can read the database file (always true with SQLite, which is built in; kept for the screens). */
   toolsFound: boolean;
-  /** The scratch database (<db>_restore) can be used: restore-tests and restores are possible. */
+  /** Test restores and restores can run (always true with SQLite: each uses a file of its own). */
   scratchAvailable: boolean | null;
   storage: { folder: string; freeBytes: number | null };
   schedule: { enabled: boolean; time: string; nextAt: string | null; lastScheduledDate: string | null };
@@ -755,9 +811,16 @@ export interface CloudStatusDto {
   quota: { limit: number | null; usage: number | null } | null;
   lastUploadAt: string | null;
   lastError: { at: string; message: string; kind: string } | null;
+  /** Waiting to upload: pending, uploading or paused by a lost connection. */
   pending: number;
   failed: number;
   uploaded: number;
+  /** Waiting for Google Drive to be connected again. */
+  authRequired: number;
+  /** Whether Google Drive itself answered the last time it was asked (separate from the internet). */
+  drive: { state: 'unknown' | 'available' | 'unavailable' | 'auth-required' | 'quota-exceeded'; checkedAt: string | null; message: string | null };
+  /** The internet, as the network monitor last found it. */
+  network: NetworkStatusDto;
   /** The upload in progress, if any. */
   progress: { backupId: string; sentBytes: number; totalBytes: number } | null;
   nextAttemptAt: string | null;

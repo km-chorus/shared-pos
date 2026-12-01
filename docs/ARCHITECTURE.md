@@ -2,7 +2,7 @@
 
 ## Scope
 
-The repository is an npm-workspaces monorepo for one shared TypeScript codebase and two separately configured offline desktop editions. The frontend runs on demonstration data; the backend foundation (MySQL schema, `/api/v1`, owner authentication) is described in detail in [BACKEND.md](BACKEND.md). Production installer behaviour is not defined yet.
+The repository is an npm-workspaces monorepo for one shared TypeScript codebase and three separately configured offline desktop editions (Drug Store, Agro-Chemicals, Supermarket). Each installation keeps its records in its own **SQLite** database file on the shop's computer (since 2026-11-28; before that, MySQL): see [DATABASE.md](DATABASE.md). The API (`/api/v1`, owner authentication) is described in [BACKEND.md](BACKEND.md). How local databases will later synchronise with a central MySQL database: [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md) (design only; not built).
 
 ## Runtime Boundaries
 
@@ -14,8 +14,11 @@ Preload bridge (context isolation, sandbox)
 Electron main process (client secret + session token in memory)
   | supervises an Electron utility process; HTTP with x-pos-client
 Express API on 127.0.0.1 (/api/v1)
-  | Prisma
-Local MySQL 8 database (drug_store_db or agro_chemicals_db)
+  | Prisma, one connection (transactions run one after another)
+SQLite database file in the app's data folder: drug-store.db, agro-chemicals.db or supermarket.db
+  (WAL, synchronous FULL, foreign keys on, busy timeout 15 s; no database server)
+
+Future (not built): SQLite --> local sync service --> central API --> central MySQL
 ```
 
 ### Google Drive off-site backups (Task 16C)
@@ -35,11 +38,58 @@ Google Drive: Retail POS Backups / <Drug Store | Agro-Chemicals> / Daily Backups
 - Cloud restore downloads the file into the backup staging folder. It checks Drive's checksum, the app's SHA-256, and the folder and edition tags, then hands the file to the existing preflight and restore (`from: 'cloud'`).
 - Setup and behaviour: [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md).
 
+### Network monitoring and automatic upload synchronisation (Task 20)
+
+```text
+API utility process
+  NetworkMonitor (modules/network) -- every 30 s, 5 s timeout --> Google's generate_204 addresses
+    | change event (confirmed by a second check)          GET /api/v1/network/status (client secret)
+    v                                                           ^
+  CloudBackupService.onNetworkChange -> due uploads -> processQueue (single worker)
+    | checkDrive(): token refresh + Drive "about" (separate from the internet)
+    v
+  cloud.json queue (one record per backup, every change through one lock, atomic writes)
+Electron main: runtime:get-status = /health + /network/status;  cloud:status (existing channel)
+Renderer sidebar: line 1 internet (from the monitor), line 2 cloud backup;  Settings → Backup: details
+```
+
+- **Where it runs.** The monitor lives in the API process, next to the upload queue it drives. The renderer never checks connectivity itself and no longer reads `navigator.onLine`. It shows what main returns from the API.
+- **Detection.**
+  - No usable network adapter (loopback and 169.254 addresses don't count): `offline` (`no-network`).
+  - An adapter but no answer from any check address within 5 s: `connection-error` (`no-internet`), which covers "Wi-Fi connected, no internet".
+  - An answer other than 204, such as a Wi-Fi sign-in page: `connection-error` (`captive-portal`).
+  - A 204 from any address: `online`.
+  - Before the first result: `checking`.
+- **Debounce.** A different result is checked again after 5 s and only a second identical result changes the state, so a flickering connection causes no state changes and no upload rounds. The first result is taken as it is. One check runs at a time.
+- **Internet and Drive are separate.** `CloudStatusDto.network` is the monitor's state. `CloudStatusDto.drive` is Google Drive's own answer: `available`, `unavailable` (5xx, rate limit or unreachable), `auth-required`, `quota-exceeded` or `unknown`. Each upload round first refreshes the token and calls Drive's `about`, unless Drive answered within the last 10 minutes.
+- **Queue records** (`cloud.json` in the edition's backup folder, kept in order by a lock in the service):
+  - `id`, `backupId`, `fileName`, `localPath`, `createdAt`, `size`, `sha256`;
+  - `status` (`pending | uploading | paused | uploaded | failed | auth-required`), `attempts`, `lastAttemptAt`, `nextAttemptAt` (null means it waits for the owner or for reconnection);
+  - `sessionUri`, `offset` (the resumable session), `fileId`, `uploadedAt`, `lastError`, `lastErrorKind`.
+  - Records written by Task 16C are filled in when they're read.
+- **Statuses and retries:**
+  - **Connection lost:** `paused`, keeping the session. It's not counted as a failed attempt. Retried after 60 s, or at once when the monitor sees the internet return.
+  - **Drive unavailable, or a damaged copy:** `failed`, retried with exponential backoff (30 s doubling, with jitter, at most 1 h apart).
+  - **Drive full:** retried after 6 h.
+  - **Access revoked or expired:** every waiting record becomes `auth-required` with no automatic retry. The owner is told once in Backup history. Connecting again makes them due.
+  - **Local file missing, or its checksum no longer matches:** `failed` with no automatic retry, and never uploaded.
+- **Reconnection.** On the change to `online`, `paused` records and records that failed only for a passing reason (network, server, rate) become due. Drive is checked again, then one worker uploads them in order: checksum, resume or start a session, chunks, verify Google's size and SHA-256 (or MD5), then `uploaded`.
+- **Start-up recovery** (`CloudBackupService.recover()` in `server.ts`):
+  - `uploading` goes back to `pending`, keeping the session and offset, so the upload resumes from the last byte Google confirmed;
+  - records whose file has gone are marked;
+  - upload history for backups no longer on this computer is trimmed to the newest 200.
+  - No backup is made because of a restart; the scheduler's own rules decide that.
+- **No duplicates.**
+  - One worker per API process (single-flight), and one API per edition (the app's single-instance lock).
+  - Before a session starts, Drive is searched by `backupId` and checksum.
+  - A record is `uploaded` only after Google returns the file and it matches.
+- **Windows file locking.** `writeJsonAtomic` retries the final rename briefly on `EPERM`/`EACCES`/`EBUSY`. The cloud service also reads its queue through the same lock it writes with, because a read open at the moment of the rename made Windows refuse it (found while testing).
+
 - The React renderer receives a small `window.pos` interface from preload. It cannot import Node.js, Electron APIs, Prisma, or database credentials.
 - Electron main starts the API as a utility process with a per-launch client secret, owns the configured edition, and is the only API client. It answers the fixed status and auth IPC channels.
 - The API binds only to IPv4 loopback. It refuses browser origins and foreign Host headers and requires the client secret on every route except `GET /api/v1/health`. See [SECURITY.md](SECURITY.md).
 - The API validates its environment on start-up, logs structured records with secrets redacted, validates every request with Zod, and answers in one envelope (`{ success, message, data }` or `{ success: false, message, code }`).
-- The database package holds the Prisma schema for MySQL, the migrations, and the client factory. A database is claimed by one edition on first connection; the other edition is refused.
+- The database package holds the Prisma schema (SQLite), the migrations, and the client factory (one connection, busy timeout). A database is claimed by one edition on first connection; any other edition is refused.
 
 ## Batch management and expiry (Task 17)
 
@@ -132,7 +182,7 @@ Any failure rolls back everything.
 
 ## Dashboard, reports and financial analytics (Task 19)
 
-`modules/reports/` works out every dashboard and report figure in MySQL. The screens only display the results.
+`modules/reports/` works out every dashboard and report figure in the database (SQLite; dates compared as numbers, money cast to REAL and rounded on reading: see DATABASE.md). The screens only display the results.
 
 **Financial definitions** (completed sales only; amounts as charged; DECIMAL arithmetic, never floating point):
 
@@ -219,43 +269,38 @@ Never point both installations at one database. Do not store credentials in sour
 | `apps/api/src/logging` | Pino logger with redaction. |
 | `packages/shared-types` | Types shared across API, preload, and UI boundaries. |
 | `packages/shared-validation` | Shared Zod edition and runtime configuration schemas. |
-| `packages/database` | Prisma schema (MySQL), migrations, guarded Prisma command wrapper, client factory. |
+| `packages/database` | Prisma schema (SQLite), migrations, the baseline generator (CHECKs, NOCASE), guarded Prisma command wrapper, client factory; `mysql-legacy/` keeps the MySQL schema and migrations for the migration tool. |
 | `docs` | Requirements, architecture, development, and security documentation. |
 
 ## Build and Packaging (packaging readiness)
 
 How to build, install and support the app: [PACKAGING_AND_DEPLOYMENT.md](PACKAGING_AND_DEPLOYMENT.md).
 
-**One installer per edition.** Run `npm run package:drug` or `npm run package:agro` in `apps/desktop`.
+**One installer per edition.** Run `npm run package:drug`, `npm run package:agro` or `npm run package:super` in `apps/desktop`.
 - `scripts/package.mjs`:
   1. generates the Prisma client;
   2. builds everything;
   3. bundles the API (`apps/api/scripts/bundle.mjs`: esbuild into one `server.mjs`, with `@prisma/client` and the Windows query engine beside it);
-  4. copies MySQL (`scripts/prepare-mysql.mjs`);
-  5. runs electron-builder (`electron-builder.config.cjs`).
-- Installer: NSIS, one click, installed for the current user (no administrator rights), with Desktop and Start-menu shortcuts.
+  4. runs electron-builder (`electron-builder.config.cjs`). No database server is shipped.
+- Installer: NSIS with a Welcome and a Finish page showing the Chorvex POS logo (`build/installer-sidebar.bmp`), and no choices to make. Installed for the current user (no administrator rights), with Desktop and Start-menu shortcuts. Publisher and copyright: Chorvex POS. Every edition uses the Chorvex POS mark as its icon and in the sidebar, and keeps its own name.
 - The edition is written into the packaged `package.json` (`pos.edition`).
 - Electron is pinned to 38.8.6.
 - The app archive holds only the main process's runtime dependencies (`dotenv`, `zod`) and the built renderer.
 
 **Resources in the installed app:**
-- `resources/api`: the bundled local API and Prisma.
-- `resources/mysql`: MySQL 8.4 server, client, mysqldump and mysqladmin, their libraries, the Visual C++ runtime, `share` and ICU data, about 105 MB.
-- `resources/migrations`: the Prisma migrations.
+- `resources/api`: the bundled local API and Prisma (its native engine reads SQLite files directly).
+- `resources/migrations`: the database migrations, applied by the API at start-up.
 
-**The app's own MySQL** (`main/embedded-mysql.ts`). Data lives in `%APPDATA%\MedStock\database` (or `AgroStock`).
-- **Options.** No option files (`--no-defaults`). Listens on 127.0.0.1 only, on a free port picked at every start. X Protocol, file import/export and binary logs are off; memory settings suit a shop PC.
-- **First run.** `mysqld --initialize-insecure`, then a one-off init file sets a random 32-character root password and creates the edition's database. The file is deleted once the server stops. The password is kept only encrypted with Windows DPAPI (`safeStorage`) in `credentials.json`.
-- **Every start.** Pick free ports, start MySQL and wait for it to accept connections. Start the API with `AUTO_MIGRATE=1`, `MIGRATIONS_DIR` and `MYSQL_BIN_DIR` set, then wait for health to report the database connected. Record the schema in `state.json`, then open the window.
-- **Updates.**
-  - When the shipped migrations are newer than `state.json`, the stopped data folder is first copied to `database/snapshots` (newest 2 kept).
-  - The API then applies the missing migrations (`apps/api/src/database/migrate.ts`), recording them exactly as `prisma migrate deploy` does. Verified: `prisma migrate status` says up to date and `migrate diff` finds no difference.
-  - If a migration fails, the API exits with code 3. The app puts the copy back (keeping the failed folder aside) and shows a plain message.
-  - A database with migrations the app doesn't know gives exit code 4, and the app shows "install the latest version"; nothing is changed.
-- **Supervision.** MySQL and the API are restarted if they stop unexpectedly (up to 5 times). Quitting stops the API, then MySQL, cleanly (`mysqladmin shutdown`). One copy of the app at a time (single-instance lock).
-- **Support logs.** `logs/app.log` (main), `logs/api.log` (API, secrets redacted) and `database/mysql-error.log`, rotated at 5 MB.
+**The app's records** (`main/local-database.ts`). One SQLite file in the edition's data folder:
+`%APPDATA%\MedStock\database\drug-store.db`, `%APPDATA%\AgroStock\database\agro-chemicals.db` or
+`%APPDATA%\MartStock\database\supermarket.db`.
+- **Every start.** Main passes the file's path to the API (`DATABASE_URL=file:…`, `AUTO_MIGRATE=1`, `MIGRATIONS_DIR`), and waits for health to report the database connected, then opens the window. On the first run the API creates the file.
+- **Updates.** The API applies the migrations the file lacks (`apps/api/src/database/migrate.ts`), after keeping a copy of the file in `database\pre-update` (newest three kept). Each migration runs in one transaction, so a failed one changes nothing: the API exits with code 3 and the app says the update was undone. A file with migrations the app doesn't know gives exit code 4 ("install the latest version"); nothing is changed.
+- **Records from the MySQL version** (`database\data` with `state.json`, no SQLite file): the app does not start empty records over them; it says they need bringing across (the migration tool, DATABASE.md) and closes. They are never changed or deleted.
+- **Supervision.** The API is restarted if it stops unexpectedly. Quitting asks the API to close its database connection (SQLite then merges its write-ahead log into the file). One copy of the app at a time (single-instance lock).
+- **Support logs.** `logs/app.log` (main) and `logs/api.log` (API, secrets redacted; restore steps with their timings), rotated at 5 MB.
 
-**Development is unchanged.** `.env` and your own MySQL are used, and migrations are run by hand. `POS_EMBEDDED_MYSQL=1` with `POS_MYSQL_HOME` runs the embedded flow in development; `POS_DATA_DIR` points the installed app at another data folder (support and tests).
+**Development.** `.env` gives the database file (`DATABASE_URL="file:./data/drug-store.db"`, relative to `apps/api`); `npm run db:migrate:deploy` creates or updates it. `POS_INSTALLED_MODE=1` runs the installed start-up in development; `POS_DATA_DIR` points the installed app at another data folder (support and tests).
 
 **Shop settings in the database.** `GET/PUT /api/v1/settings` (owner only, strict Zod schema, 512 KB body limit for the logo; every other route keeps 64 KB).
 - Business details are stored in `business_settings` columns. The other Settings sections go in `preferences.app`, with the expiry warning periods in `preferences.expiryWarningDays`, which the batch service reads.
@@ -264,6 +309,5 @@ How to build, install and support the app: [PACKAGING_AND_DEPLOYMENT.md](PACKAGI
 ## Decisions Deferred
 
 - Business APIs (products, stock, batches, POS, sales, reports, backup) on the Task 13 schema.
-- A least-privilege MySQL account for the app (it uses the embedded server's root account, which is reachable only from this PC with a random, DPAPI-protected password).
 - Production credential storage, installer edition selection, backup/restore, and update recovery.
 - Packaging validation on clean target Windows computers.

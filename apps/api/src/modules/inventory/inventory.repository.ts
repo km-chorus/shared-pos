@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@pos/database';
+import { likePattern, sqlDay } from '../../database/sql.js';
 import type { AdjustmentCategory, BatchDto, InventoryOverview, MovementDto, PageMeta, StockLevelDto } from '@pos/shared-types';
 import { businessDate } from '../batches/expiry.js';
 import type { MovementQuery, OverviewQuery } from './inventory.schemas.js';
@@ -94,7 +95,6 @@ export async function onHand(db: Db, productId: string): Promise<number> {
   return result._sum.quantityRemaining ?? 0;
 }
 
-const like = (term: string) => `%${term.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
 
 interface StockRow {
   productId: string; name: string; sku: string; unit: string; status: 'ACTIVE' | 'INACTIVE'; reorderLevel: number;
@@ -126,9 +126,9 @@ function stockSelect(today: string): Prisma.Sql {
   return Prisma.sql`
     SELECT p.id AS productId, p.name, p.sku, p.unit, p.status, p.reorderLevel,
       COALESCE(SUM(b.quantityRemaining), 0) AS onHand,
-      COALESCE(SUM(CASE WHEN b.status = 'ACTIVE' AND (b.expiryDate IS NULL OR b.expiryDate >= ${today}) THEN b.quantityRemaining ELSE 0 END), 0) AS available,
-      COALESCE(SUM(CASE WHEN b.expiryDate < ${today} THEN b.quantityRemaining ELSE 0 END), 0) AS expired,
-      COALESCE(SUM(CASE WHEN b.status = 'ACTIVE' AND (b.expiryDate IS NULL OR b.expiryDate >= ${today}) THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS value
+      COALESCE(SUM(CASE WHEN b.status = 'ACTIVE' AND (b.expiryDate IS NULL OR b.expiryDate >= ${sqlDay(today)}) THEN b.quantityRemaining ELSE 0 END), 0) AS available,
+      COALESCE(SUM(CASE WHEN b.expiryDate < ${sqlDay(today)} THEN b.quantityRemaining ELSE 0 END), 0) AS expired,
+      CAST(COALESCE(SUM(CASE WHEN b.status = 'ACTIVE' AND (b.expiryDate IS NULL OR b.expiryDate >= ${sqlDay(today)}) THEN b.quantityRemaining * b.unitCost ELSE 0 END), 0) AS REAL) AS value
     FROM products p
     LEFT JOIN product_batches b ON b.productId = p.id AND b.quantityRemaining > 0`;
 }
@@ -139,8 +139,8 @@ export async function stockOverview(db: Db, query: OverviewQuery, today: string)
   const where: Prisma.Sql[] = [];
   if (query.status !== 'all') where.push(Prisma.sql`p.status = ${query.status === 'active' ? 'ACTIVE' : 'INACTIVE'}`);
   if (query.search) {
-    const pattern = like(query.search);
-    where.push(Prisma.sql`(p.name LIKE ${pattern} OR p.sku LIKE ${pattern} OR p.barcode LIKE ${pattern})`);
+    const pattern = likePattern(query.search);
+    where.push(Prisma.sql`(p.name LIKE ${pattern} ESCAPE '\\' OR p.sku LIKE ${pattern} ESCAPE '\\' OR p.barcode LIKE ${pattern} ESCAPE '\\')`);
   }
   const whereSql = where.length > 0 ? Prisma.sql`WHERE ${Prisma.join(where, ' AND ')}` : Prisma.empty;
   const having = {
@@ -161,7 +161,7 @@ export async function stockOverview(db: Db, query: OverviewQuery, today: string)
         SUM(CASE WHEN available > 0 THEN 1 ELSE 0 END) AS withStock,
         SUM(CASE WHEN available > 0 AND available <= reorderLevel THEN 1 ELSE 0 END) AS lowStock,
         SUM(CASE WHEN available = 0 THEN 1 ELSE 0 END) AS outOfStock,
-        COALESCE(SUM(value), 0) AS value
+        CAST(COALESCE(SUM(value), 0) AS REAL) AS value
       FROM (${stockSelect(today)} WHERE p.status = 'ACTIVE' GROUP BY p.id) AS active_stock`,
   ]);
   const total = num(counted[0]?.total);
@@ -192,16 +192,40 @@ export async function ledgerBalance(db: Db, productId: string): Promise<number> 
 
 /** Products whose stock records and movement history disagree. Should always be empty. */
 export async function reconciliation(db: Db): Promise<Array<{ productId: string; sku: string; onHand: number; ledger: number }>> {
-  const rows = await db.$queryRaw<{ productId: string; sku: string; onHand: unknown; ledger: unknown }[]>`
+  const balances = Prisma.sql`
     SELECT p.id AS productId, p.sku,
       COALESCE((SELECT SUM(b.quantityRemaining) FROM product_batches b WHERE b.productId = p.id), 0) AS onHand,
       COALESCE((SELECT SUM(m.quantityIn) - SUM(m.quantityOut) FROM inventory_movements m WHERE m.productId = p.id), 0) AS ledger
-    FROM products p
-    HAVING onHand <> ledger`;
+    FROM products p`;
+  // SQLite allows HAVING only with GROUP BY, so the comparison is made on the derived rows.
+  const rows = await db.$queryRaw<{ productId: string; sku: string; onHand: unknown; ledger: unknown }[]>`
+    SELECT * FROM (${balances}) AS r WHERE r.onHand <> r.ledger`;
   return rows.map((row) => ({ productId: row.productId, sku: row.sku, onHand: num(row.onHand), ledger: num(row.ledger) }));
 }
 
-export function movementWhere(query: MovementQuery): Prisma.InventoryMovementWhereInput {
+/**
+ * Movements whose reference, reason, supplier, invoice, product or batch contains the search text, matched without
+ * regard to case. Prisma's `contains` sends no ESCAPE on SQLite, so text holding a wildcard character (% _ \)
+ * is matched literally by a query of its own; such matches are few, so the id list stays short.
+ */
+async function movementSearch(db: Db, term: string): Promise<Prisma.InventoryMovementWhereInput> {
+  if (!/[\\%_]/.test(term)) {
+    const contains = term;
+    return { OR: [
+      { reference: { contains } }, { reason: { contains } }, { supplierName: { contains } }, { invoiceReference: { contains } },
+      { product: { name: { contains } } }, { product: { sku: { contains } } }, { batch: { batchNumber: { contains } } },
+    ] };
+  }
+  const pattern = likePattern(term);
+  const rows = await db.$queryRaw<Array<{ id: string }>>`SELECT m.id FROM inventory_movements m
+      JOIN products p ON p.id = m.productId LEFT JOIN product_batches b ON b.id = m.batchId
+    WHERE m.reference LIKE ${pattern} ESCAPE '\\' OR m.reason LIKE ${pattern} ESCAPE '\\' OR m.supplierName LIKE ${pattern} ESCAPE '\\'
+      OR m.invoiceReference LIKE ${pattern} ESCAPE '\\' OR p.name LIKE ${pattern} ESCAPE '\\' OR p.sku LIKE ${pattern} ESCAPE '\\' OR b.batchNumber LIKE ${pattern} ESCAPE '\\'
+    LIMIT 500`;
+  return { id: { in: rows.map((row) => row.id) } };
+}
+
+export async function movementWhere(db: Db, query: MovementQuery): Promise<Prisma.InventoryMovementWhereInput> {
   const and: Prisma.InventoryMovementWhereInput[] = [];
   if (query.productId) and.push({ productId: query.productId });
   if (query.type) and.push({ type: query.type });
@@ -210,17 +234,13 @@ export function movementWhere(query: MovementQuery): Prisma.InventoryMovementWhe
   if (query.to) and.push({ occurredAt: { lt: new Date(new Date(`${query.to}T00:00:00.000Z`).getTime() + 86_400_000) } });
   const term = query.search?.trim();
   if (term) {
-    const contains = term.replace(/[\\%_]/g, (character) => `\\${character}`);
-    and.push({ OR: [
-      { reference: { contains } }, { reason: { contains } }, { supplierName: { contains } }, { invoiceReference: { contains } },
-      { product: { name: { contains } } }, { product: { sku: { contains } } }, { batch: { batchNumber: { contains } } },
-    ] });
+    and.push(await movementSearch(db, term));
   }
   return and.length > 0 ? { AND: and } : {};
 }
 
 export async function listMovements(db: Db, query: MovementQuery): Promise<{ items: MovementDto[]; meta: PageMeta }> {
-  const where = movementWhere(query);
+  const where = await movementWhere(db, query);
   const column = query.sort === 'recordedAt' ? 'createdAt' : 'occurredAt';
   const [total, rows] = await Promise.all([
     db.inventoryMovement.count({ where }),

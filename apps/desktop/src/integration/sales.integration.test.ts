@@ -10,11 +10,11 @@ import { desktop, usable } from './harness.js';
 
 /**
  * A checkout along the whole desktop path except Electron itself: the POS's own cart pricing and payment
- * rules, main's bridge, the real API (one transaction) and MySQL; then Sales History's loading.
+ * rules, main's bridge, the real API (one transaction) and SQLite; then Sales History's loading.
  */
 const iso = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
-describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store checkout: POS → bridge → API → MySQL', () => {
+describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store checkout: POS → bridge → API → SQLite', () => {
   let app: Awaited<ReturnType<typeof desktop>>;
   beforeAll(async () => { app = await desktop(process.env.TEST_DATABASE_URL!, 'drug_store', 4390); });
   afterAll(async () => { await app.close(); });

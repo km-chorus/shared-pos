@@ -16,7 +16,8 @@
     "validate": "node scripts/prisma.mjs validate",
     "migrate:dev": "node scripts/prisma.mjs migrate dev",
     "migrate:deploy": "node scripts/prisma.mjs migrate deploy",
-    "migrate:status": "node scripts/prisma.mjs migrate status"
+    "migrate:status": "node scripts/prisma.mjs migrate status",
+    "generate:mysql-legacy": "node scripts/prisma.mjs generate --schema mysql-legacy/schema.prisma"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0"

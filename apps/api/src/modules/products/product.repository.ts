@@ -1,8 +1,9 @@
-import type { Prisma, PrismaClient, Product } from '@pos/database';
+import { Prisma, type PrismaClient, type Product } from '@pos/database';
 import type { ProductDto, ProductListResult } from '@pos/shared-types';
+import { likePattern } from '../../database/sql.js';
 import type { ProductInput, ProductListQuery } from './product.schemas.js';
 
-/** Data access for products. Prisma's query builder only, so every value is sent as a bound parameter. */
+/** Data access for products. Every value is sent as a bound parameter (Prisma's query builder or tagged SQL). */
 
 const money = (value: Prisma.Decimal | null) => (value === null ? null : value.toFixed(2));
 
@@ -39,6 +40,9 @@ export function toProductDto(product: Product): ProductDto {
     formulation: product.formulation,
     nutrientGrade: product.nutrientGrade,
     application: product.application,
+    image: product.imageFileName && product.imageThumbFileName && product.imageUpdatedAt
+      ? { fileName: product.imageFileName, thumbFileName: product.imageThumbFileName, mimeType: product.imageMimeType ?? 'image/jpeg', width: product.imageWidth ?? 0, height: product.imageHeight ?? 0, updatedAt: product.imageUpdatedAt.toISOString() }
+      : null,
     createdAt: product.createdAt.toISOString(),
     updatedAt: product.updatedAt.toISOString(),
   };
@@ -94,27 +98,36 @@ export function toProductInputShape(product: Product, editable: ReadonlySet<stri
   return Object.fromEntries(Object.entries(dto).filter(([key]) => editable.has(key)));
 }
 
-/** LIKE wildcards in the user's search are matched literally. */
-function literal(term: string): string {
-  return term.replace(/[\\%_]/g, (character) => `\\${character}`);
+/**
+ * The filter for products whose name, SKU, barcode or generic name contains the search text, matched literally (a
+ * typed % or _ is that character, not a wildcard) and without regard to case. Prisma's `contains` sends no ESCAPE
+ * on SQLite, so text holding a wildcard character is searched with a query of its own.
+ */
+async function searchCondition(db: PrismaClient, term: string): Promise<Prisma.ProductWhereInput> {
+  // Ordinary text: Prisma's `contains` (SQLite's LIKE ignores the case of A–Z). Only a search holding a wildcard
+  // character needs the escaped query, and its matches are few, so the id list stays short.
+  if (!/[\\%_]/.test(term)) return { OR: [{ name: { contains: term } }, { sku: { contains: term } }, { barcode: { contains: term } }, { genericName: { contains: term } }] };
+  const pattern = likePattern(term);
+  const rows = await db.$queryRaw<Array<{ id: string }>>`SELECT id FROM products
+    WHERE name LIKE ${pattern} ESCAPE '\\' OR sku LIKE ${pattern} ESCAPE '\\' OR barcode LIKE ${pattern} ESCAPE '\\' OR genericName LIKE ${pattern} ESCAPE '\\'
+    LIMIT 500`;
+  return { id: { in: rows.map((row) => row.id) } };
 }
 
-function listWhere(query: ProductListQuery): Prisma.ProductWhereInput {
+async function listWhere(db: PrismaClient, query: ProductListQuery): Promise<Prisma.ProductWhereInput> {
   const and: Prisma.ProductWhereInput[] = [];
   if (query.status !== 'all') and.push({ status: query.status === 'active' ? 'ACTIVE' : 'INACTIVE' });
   if (query.productType) and.push({ productType: query.productType });
   if (query.classification) and.push({ prescriptionClass: query.classification });
   const term = query.search?.trim();
   if (term) {
-    const contains = literal(term);
-    // The database collation (utf8mb4_0900_ai_ci) makes these comparisons case-insensitive.
-    and.push({ OR: [{ name: { contains } }, { sku: { contains } }, { barcode: { contains } }, { genericName: { contains } }] });
+    and.push(await searchCondition(db, term));
   }
   return and.length > 0 ? { AND: and } : {};
 }
 
 export async function listProducts(db: PrismaClient, query: ProductListQuery): Promise<ProductListResult> {
-  const where = listWhere(query);
+  const where = await listWhere(db, query);
   // A stable order: ties on the chosen field fall back to the name, then the id, so pages never overlap.
   const orderBy: Prisma.ProductOrderByWithRelationInput[] = [{ [query.sort]: query.direction }];
   if (query.sort !== 'name') orderBy.push({ name: 'asc' });
@@ -152,10 +165,9 @@ export function countNamedBatches(db: PrismaClient, productId: string): Promise<
   return db.productBatch.count({ where: { productId, batchNumber: { not: null } } });
 }
 
-export function searchSellable(db: PrismaClient, search: string, limit: number): Promise<Product[]> {
-  const contains = literal(search);
+export async function searchSellable(db: PrismaClient, search: string, limit: number): Promise<Product[]> {
   return db.product.findMany({
-    where: { status: 'ACTIVE', OR: [{ name: { contains } }, { sku: { contains } }, { barcode: { contains } }, { genericName: { contains } }] },
+    where: { AND: [{ status: 'ACTIVE' }, await searchCondition(db, search)] },
     orderBy: [{ name: 'asc' }, { id: 'asc' }],
     take: limit,
   });

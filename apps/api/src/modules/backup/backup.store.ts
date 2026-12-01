@@ -60,7 +60,21 @@ export function isInside(parent: string, child: string): boolean {
 export async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
   const temp = join(dirname(file), `.${basename(file)}.${randomBytes(4).toString('hex')}.tmp`);
   await fs.writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  await fs.rename(temp, file);
+  // On Windows, replacing a file fails (EPERM, EACCES or EBUSY) while another handle has it open, such as a
+  // status read at the same moment, or an antivirus scan. Those holds last milliseconds: try again briefly.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.rename(temp, file);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 40 || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) {
+        await fs.rm(temp, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100, 5 * (attempt + 1))));
+    }
+  }
 }
 
 async function readJson<T>(file: string, schema: z.ZodType<T>, fallback: T): Promise<T> {
@@ -133,6 +147,8 @@ export const manifestSchema = z.object({
   size: z.number().int().positive(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   tables: z.number().int(),
+  /** Product photos inside the backup (format 2). Older records have none. */
+  images: z.number().int().min(0).default(0),
   verification: z.object({
     level: z.enum(VERIFICATION_LEVELS),
     checkedAt: z.string().nullable(),
@@ -145,7 +161,7 @@ export const manifestSchema = z.object({
   }),
   /** Google Drive upload (Task 16C). Older manifests have none: not configured. */
   cloud: z.object({
-    status: z.enum(['not-configured', 'pending', 'uploading', 'uploaded', 'failed']),
+    status: z.enum(['not-configured', 'pending', 'uploading', 'paused', 'uploaded', 'failed', 'auth-required']),
     fileId: z.string().nullable(),
     uploadedAt: z.string().nullable(),
     message: z.string().nullable(),
@@ -155,7 +171,7 @@ export type BackupManifest = z.infer<typeof manifestSchema>;
 
 export interface HistoryEntry {
   at: string;
-  type: 'backup' | 'verify' | 'usb-copy' | 'retention' | 'restore' | 'settings' | 'scheduler';
+  type: 'backup' | 'verify' | 'usb-copy' | 'cloud' | 'retention' | 'restore' | 'settings' | 'scheduler';
   outcome: 'success' | 'failure' | 'info';
   backupId?: string;
   message: string;

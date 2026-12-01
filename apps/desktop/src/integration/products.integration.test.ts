@@ -13,7 +13,7 @@ const drugForm = (overrides: Partial<ProductFormValues> = {}): ProductFormValues
   dosageStrength: '500mg', prescriptionClass: 'otc', purchaseCost: '8.00', sellingPrice: '12.50', unit: 'Pack', reorderLevel: '20', minimumStockLevel: '5', ...overrides,
 });
 
-describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store: renderer → bridge → API → MySQL', () => {
+describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store: renderer → bridge → API → SQLite', () => {
   let app: Awaited<ReturnType<typeof desktop>>;
   beforeAll(async () => { app = await desktop(process.env.TEST_DATABASE_URL!, 'drug_store', 4396); });
   afterAll(async () => { await app.close(); });
@@ -58,7 +58,7 @@ describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store: renderer �
   });
 });
 
-describe.skipIf(!usable(process.env.TEST_AGRO_DATABASE_URL))('Agro-Chemicals: renderer → bridge → API → MySQL', () => {
+describe.skipIf(!usable(process.env.TEST_AGRO_DATABASE_URL))('Agro-Chemicals: renderer → bridge → API → SQLite', () => {
   let app: Awaited<ReturnType<typeof desktop>>;
   beforeAll(async () => { app = await desktop(process.env.TEST_AGRO_DATABASE_URL!, 'agro_chemicals', 4395); });
   afterAll(async () => { await app.close(); });

@@ -12,10 +12,11 @@ import { registerReportsIpc } from '../main/reports-ipc.js';
 
 /**
  * The desktop path except Electron itself: renderer code → a window.pos shaped exactly like the preload's →
- * main's bridges (session held there) → the real local API → MySQL. For the *.integration.test.ts files.
+ * main's bridges (session held there) → the real local API → SQLite. For the *.integration.test.ts files.
  */
 export const SECRET = 'integration-client-secret-0123456789abcdef';
-export const usable = (url: string | undefined) => Boolean(url && url.startsWith('mysql://') && /test/i.test(new URL(url).pathname));
+/** A test database made for this test file (apps/api/src/test/sqlite-setup.ts): a file: URL whose name contains "test". */
+export const usable = (url: string | undefined) => Boolean(url && url.startsWith('file:') && /test/i.test(url));
 
 export async function wipe(url: string): Promise<void> {
   const prisma = createDatabaseClient(url);

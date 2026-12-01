@@ -1,0 +1,19 @@
+node_modules/
+dist/
+out/
+release/
+.env
+.env.*
+!.env.example
+coverage/
+*.log
+.DS_Store
+Thumbs.db
+# Packaging outputs
+apps/api/bundle/
+apps/desktop/build/mysql/
+
+# Local SQLite databases made during development (npm run db:migrate:deploy, db:import-mysql)
+apps/api/data/
+*.db-wal
+*.db-shm

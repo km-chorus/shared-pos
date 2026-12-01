@@ -14,11 +14,11 @@ import type { AdjustInput, MovementQuery, OverviewQuery, ReceiveInput } from './
  * writes exactly one inventory movement with the product's total before and after. The record change and
  * the movement are written in one transaction, so they succeed or fail together.
  *
- * Concurrency: each operation locks the rows of the products it touches (SELECT ... FOR UPDATE, in id order
- * so two operations can never wait on each other in a circle), then reads the current stock and checks the
- * rules. A second operation on the same product waits at the lock and then sees the first one's result, so
- * no update is lost and no check is made against stale numbers. READ COMMITTED isolation makes every read
- * after the lock see the latest committed data. Lock conflicts reported by MySQL are retried.
+ * Concurrency: SQLite lets one writer in at a time, and the local service talks to the database over a single
+ * connection (see database.ts), so stock operations run one after another, never interleaved: each reads the
+ * current stock, checks the rules and writes, and the next one starts from its result. No update is lost and no
+ * check is made against stale numbers. If another program holds the database file for a moment (a backup copy),
+ * SQLite waits for it (busy timeout) and a transaction that still finds it busy is retried.
  */
 
 type Tx = Prisma.TransactionClient;
@@ -36,11 +36,11 @@ interface InventoryServiceOptions {
 
 const MAX_ATTEMPTS = 3;
 
-/** MySQL deadlock (1213) and lock-wait timeout (1205), and Prisma's transaction conflict, are safe to retry. */
-function isRetryable(error: unknown): boolean {
+/** The database file busy or locked by another program, or a transaction that could not start in time: safe to retry. */
+export function isRetryable(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   const meta = JSON.stringify((error as { meta?: unknown } | null)?.meta ?? '');
-  return code === 'P2034' || /\b(1213|1205)\b|Deadlock|Lock wait timeout/i.test(`${meta} ${(error as Error | null)?.message ?? ''}`);
+  return code === 'P2034' || code === 'P2028' || /SQLITE_BUSY|database is locked|database table is locked/i.test(`${meta} ${(error as Error | null)?.message ?? ''}`);
 }
 
 const insufficient = (message: string, path: string) => new AppError(409, 'INSUFFICIENT_STOCK', message, [{ path, message }]);
@@ -62,29 +62,33 @@ export class InventoryService {
     return date === repository.businessToday(now) ? now : new Date(`${date}T12:00:00.000Z`);
   }
 
-  /** Runs `work` in a READ COMMITTED transaction, retrying lock conflicts. Shared with the batch service. */
+  /** Runs `work` in one transaction (SQLite's are serializable), retrying when the file is busy. Shared with the batch service. */
   async transaction<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
     const db = await this.options.database();
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await db.$transaction(work, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 5_000, timeout: 15_000 });
+        // maxWait: the time to wait for the connection while another operation finishes.
+        return await db.$transaction(work, { maxWait: 15_000, timeout: 30_000 });
       } catch (error) {
         if (attempt >= MAX_ATTEMPTS || !isRetryable(error)) throw error;
-        this.options.logger.warn({ attempt }, 'Stock operation hit a lock conflict; retrying');
+        this.options.logger.warn({ attempt }, 'Stock operation found the database busy; retrying');
+        await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
       }
     }
   }
 
-  /** Locks the products' rows until the transaction ends and returns them. Every stock change takes this lock first. */
+  /**
+   * The products a stock change touches, read inside its transaction. Every stock change reads them first. (With
+   * MySQL this took row locks; with SQLite the transaction already has the database to itself, see above.)
+   */
   async lockProducts(tx: Tx, ids: string[]) {
     const sorted = [...new Set(ids)].sort();
-    return tx.$queryRaw<Array<{ id: string; name: string; status: 'ACTIVE' | 'INACTIVE'; trackBatches: number | boolean; trackExpiry: number | boolean; costPrice: Prisma.Decimal }>>`
-      SELECT id, name, status, trackBatches, trackExpiry, costPrice FROM products WHERE id IN (${Prisma.join(sorted)}) ORDER BY id FOR UPDATE`;
+    return tx.product.findMany({ where: { id: { in: sorted } }, orderBy: { id: 'asc' }, select: { id: true, name: true, status: true, trackBatches: true, trackExpiry: true, costPrice: true } });
   }
 
-  /** The next reference in a series (GRN-0001). The counter row stays locked until the transaction ends. */
+  /** The next reference in a series (GRN-0001), counted inside the operation's transaction. */
   private async nextReference(tx: Tx, series: 'GRN' | 'ADJ'): Promise<string> {
-    await tx.$executeRaw`INSERT INTO document_counters (name, value) VALUES (${series}, 1) ON DUPLICATE KEY UPDATE value = value + 1`;
+    await tx.$executeRaw`INSERT INTO document_counters (name, value) VALUES (${series}, 1) ON CONFLICT(name) DO UPDATE SET value = value + 1`;
     const [row] = await tx.$queryRaw<Array<{ value: number }>>`SELECT value FROM document_counters WHERE name = ${series}`;
     return `${series}-${String(row!.value).padStart(4, '0')}`;
   }

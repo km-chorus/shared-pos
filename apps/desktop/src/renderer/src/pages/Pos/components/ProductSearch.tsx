@@ -6,6 +6,7 @@ import { formatQuantity } from '../../../inventory/stock.js';
 import { quantityInCart, searchProducts, sellableQuantity, type CartLine } from '../../../inventory/sales.js';
 import type { Product, ProductBatch } from '../../../inventory/types.js';
 import { packageDescription } from '../../../inventory/packaging.js';
+import { ProductPhoto } from '../../../components/ui/ProductPhoto.js';
 
 interface ProductSearchProps {
   products: Product[];
@@ -18,6 +19,8 @@ interface ProductSearchProps {
   onAdd: (productId: string) => void;
   /** A code from the barcode box, or one typed into search and confirmed with Enter. */
   onCode: (code: string, source: 'barcode' | 'search') => boolean;
+  /** 'grid': a photo catalogue, a card per product (Supermarket edition). 'list': rows (the other editions). */
+  layout?: 'list' | 'grid';
 }
 
 /** Left panel: find a product by name, SKU or barcode and add it. Results update as you type. */
@@ -90,6 +93,53 @@ export function ProductSearch(props: ProductSearchProps) {
         </form>
       </div>
 
+      {props.layout === 'grid' ? (
+        <>
+          <p className="pos-catalogue-head" aria-hidden="true">{query.trim() ? `${results.length} ${results.length === 1 ? 'match' : 'matches'}` : 'All products'}</p>
+          <ul className="pos-catalogue" aria-label="Products" aria-busy={props.loading}>
+            {props.loading && Array.from({ length: 8 }, (_, index) => (
+              <li key={index} className="pos-tile is-skeleton" aria-hidden="true"><span className="pos-tile-photo skeleton" /><span className="skeleton pos-tile-line" /></li>
+            ))}
+            {!props.loading && results.length === 0 && (
+              <li className="pos-results-empty">{query.trim() ? `No product matches “${query.trim()}”.` : 'No active products to sell.'}</li>
+            )}
+            {!props.loading && results.map((product) => {
+              const available = sellableQuantity(product.id, props.batches, props.now);
+              const inCart = quantityInCart(props.cart, product.id);
+              const inactive = product.status !== 'active';
+              const left = available - inCart;
+              const blocked = inactive || left <= 0;
+              const stock = inactive ? { tone: 'danger', text: 'Not for sale' }
+                : available === 0 ? { tone: 'danger', text: 'Out of stock' }
+                  : left <= 0 ? { tone: 'muted', text: 'All in cart' }
+                    : available <= product.reorderLevel ? { tone: 'warning', text: `${available} left` }
+                      : { tone: 'ok', text: `${available} in stock` };
+              return (
+                <li key={product.id}>
+                  <button
+                    type="button"
+                    className={`pos-tile${blocked ? ' is-blocked' : ''}`}
+                    onClick={() => props.onAdd(product.id)}
+                    disabled={blocked}
+                    aria-label={`Add ${product.name}, ${formatGhc(product.sellingPrice)}${inCart > 0 ? `, ${inCart} in cart` : ''}`}
+                  >
+                    <span className="pos-tile-photo">
+                      <ProductPhoto product={product} />
+                      {inCart > 0 && <span className="pos-tile-count num" aria-hidden="true">{inCart}</span>}
+                    </span>
+                    <span className="pos-tile-name">{product.name}</span>
+                    <span className="pos-tile-foot">
+                      <span className="pos-tile-price num">{formatGhc(product.sellingPrice)}</span>
+                      <span className={`pos-tile-stock is-${stock.tone}`}>{stock.text}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      ) : (
+      <>
       <div className="pos-results-head" aria-hidden="true">
         <span>{query.trim() ? `${results.length} ${results.length === 1 ? 'match' : 'matches'}` : 'All products for sale'}</span>
         <span>Price</span>
@@ -149,6 +199,8 @@ export function ProductSearch(props: ProductSearchProps) {
           );
         })}
       </ul>
+      </>
+      )}
     </section>
   );
 }

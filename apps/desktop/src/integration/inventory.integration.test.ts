@@ -13,7 +13,7 @@ import { desktop, usable } from './harness.js';
  */
 const today = new Date().toISOString().slice(0, 10);
 
-describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store stock: renderer → bridge → API → MySQL', () => {
+describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store stock: renderer → bridge → API → SQLite', () => {
   let app: Awaited<ReturnType<typeof desktop>>;
   beforeAll(async () => { app = await desktop(process.env.TEST_DATABASE_URL!, 'drug_store', 4394); });
   afterAll(async () => { await app.close(); });
@@ -51,7 +51,7 @@ describe.skipIf(!usable(process.env.TEST_DATABASE_URL))('Drug Store stock: rende
   });
 });
 
-describe.skipIf(!usable(process.env.TEST_AGRO_DATABASE_URL))('Agro-Chemicals stock: renderer → bridge → API → MySQL', () => {
+describe.skipIf(!usable(process.env.TEST_AGRO_DATABASE_URL))('Agro-Chemicals stock: renderer → bridge → API → SQLite', () => {
   let app: Awaited<ReturnType<typeof desktop>>;
   beforeAll(async () => { app = await desktop(process.env.TEST_AGRO_DATABASE_URL!, 'agro_chemicals', 4393); });
   afterAll(async () => { await app.close(); });

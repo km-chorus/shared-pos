@@ -14,9 +14,11 @@ import {
 import type { ProductField } from '../../utils/productValidation.js';
 import { fieldId, type SectionProps } from './formTypes.js';
 import { AgroFields } from './AgroFields.js';
+import { PhotoField } from './PhotoField.js';
 import { edition } from '../../../../edition/edition.js';
 
 const medicine = edition.features.medicineFields;
+const agro = edition.features.agroFields;
 
 /** Fields shown only after opening "More details"; used to open it when one of them has an error. */
 export const MORE_DETAIL_FIELDS: ProductField[] = [
@@ -59,6 +61,7 @@ export function EssentialFields(props: SectionProps) {
 
   return (
     <>
+      {edition.features.productImages && <PhotoField values={values} onPatch={props.onPatch} />}
       <Group title="Product">
         <Field id={fieldId('name')} label="Name" required error={errors.name} warning={warnings.name} className="span-2">
           <TextInput {...bind('name')} placeholder={edition.copy.productNamePlaceholder} autoComplete="off" maxLength={120} autoFocus />
@@ -86,7 +89,7 @@ export function EssentialFields(props: SectionProps) {
           <TextInput {...bind('packSize')} placeholder="e.g. 10 × 10 tablets" autoComplete="off" />
         </Field>
       </Group>
-      ) : <AgroFields {...props} />}
+      ) : agro ? <AgroFields {...props} /> : null}
 
       <Group title="Price">
         <Field id={fieldId('purchaseCost')} label="Cost" required error={errors.purchaseCost}>

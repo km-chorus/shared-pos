@@ -3,7 +3,7 @@ import request from 'supertest';
 import { createDatabaseClient, type PrismaClient } from '@pos/database';
 import { createApp } from './app.js';
 import { InventoryService } from './modules/inventory/inventory.service.js';
-import { silentLogger } from './test/helpers.js';
+import { silentLogger, isTestDatabaseUrl } from './test/helpers.js';
 import { createDatabaseGateway } from './database/database.js';
 import { clientHeaders, memoryLogger, testConfig } from './test/helpers.js';
 
@@ -12,7 +12,7 @@ import { clientHeaders, memoryLogger, testConfig } from './test/helpers.js';
  * database whose name contains "test"; it deletes that database's stock, products, owners and audit rows.
  */
 const url = process.env.TEST_DATABASE_URL?.trim() ?? '';
-const usable = url.startsWith('mysql://') && /test/i.test(decodeURIComponent(new URL(url || 'mysql://x/x').pathname));
+const usable = isTestDatabaseUrl(url);
 
 // Fixed "today" so date rules are predictable: 2026-11-18, midday UTC.
 const NOW = new Date('2026-11-18T12:00:00.000Z');

@@ -73,11 +73,15 @@ My Drive
 
 ## 4. How uploads behave
 
+The app checks the internet by itself every 30 seconds, in the background. The sidebar shows it on two lines: the internet (*Internet connected*, *Working offline*, *No internet access*) and, once Drive is connected, the cloud backup (*Cloud backup connected*, *Uploading backups*, *Backups waiting to upload*, *Cloud service unavailable*, *Backup upload failed*, *Reconnect Google Drive*). **Settings → Backup → Google Drive** shows the details: internet, whether Google Drive itself answers, uploaded / waiting / failed counts, the last upload, progress, and the last problem.
+
 | Situation | What happens |
 |---|---|
 | A backup finishes | It is queued for Google Drive and uploaded in the background. The POS is never held up. |
-| No internet | The upload waits and is tried again later: after 30 s, then 1, 2, 4… minutes, up to once an hour. The queue survives restarts. |
-| The connection drops mid-upload | The upload resumes where it stopped (Google resumable upload), not from the start. |
+| No internet (no network, or Wi-Fi connected without internet) | Nothing is attempted. The backup waits in the queue (*Backups waiting to upload*). When the internet is back, every waiting backup uploads by itself, one after another. The queue survives restarts and power cuts. |
+| Internet works but Google Drive doesn't answer | *Cloud service unavailable.* Backups stay queued, and Drive is asked again on later rounds: 30 s, then 1, 2, 4… minutes, at most an hour apart. |
+| The connection drops mid-upload | The upload pauses (*Paused: no internet*) and resumes where it stopped (Google resumable upload), not from the start, as soon as the internet is back, even after a restart. |
+| The backup file on this computer is missing or changed | It is not uploaded. The backup shows *Drive upload failed* with the reason. Make a new backup. |
 | The same backup is uploaded twice | It is recognised by its backup ID and not uploaded again. |
 | Google Drive is full | The badge shows **Drive full**. Free up space, then choose **Retry failed uploads**. Automatic retries slow to every 6 hours. |
 | Access was removed or expired | The badge shows **Reconnect needed** and uploads pause. Waiting backups are kept. Choose **Connect again**. |
@@ -93,7 +97,7 @@ Controls: **Upload now** (anything not yet on Drive), **Retry failed uploads**, 
 
 On a new or repaired computer:
 
-1. Install the app, MySQL and `.env` as usual, with the same edition and the same `GOOGLE_OAUTH_CLIENT_ID`/`SECRET`. Create the owner account.
+1. Install the app (no database server is needed) and `.env` as usual, with the same edition and the same `GOOGLE_OAUTH_CLIENT_ID`/`SECRET`. Create the owner account.
 2. *Settings → Backup & Restore → Google Drive* → **Connect Google Drive** with the **same Google account**.
 3. Under **Restore** choose **From Google Drive…**, pick a backup, then **Download, check and restore…**.
 4. The backup is downloaded to this computer and checked: Drive's checksum and the app's own SHA-256, the format, the edition, the tamper check and the database version. Then the normal restore runs. It makes a safety copy, restores into a scratch database, swaps it in, and rolls back on any failure.
@@ -111,6 +115,8 @@ On a new or repaired computer:
 | *Google did not grant lasting access* | Remove the app under the Google account's third-party connections, then connect again so Google issues a new lasting sign-in. |
 | *Drive full* | Free space in Google Drive or buy more storage, then **Retry failed uploads**. |
 | Uploads stay *pending* | The computer is offline, or the recovery password is not set. They upload automatically when both are fine. |
+| Sidebar says *No internet access* although Wi-Fi is on | The Wi-Fi is connected but the internet isn't reachable, or a Wi-Fi sign-in page is waiting. Open any web page in a browser to sign in. Sales keep working either way. |
+| *Cloud service unavailable* | The internet works but Google Drive isn't answering. Nothing to do: backups wait and upload when it answers again. |
 | *The Google Drive backups could not be listed* | Check the internet connection and that Google Drive still shows *Connected*. |
 
 ## 7. For developers

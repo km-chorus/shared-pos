@@ -6,6 +6,7 @@ import type { Product, ProductBatch } from '../../../inventory/types.js';
 import { batchStatus, formatQuantity, type StockSummary } from '../../../inventory/stock.js';
 import { formatPackagingLong, formulationLabel } from '../../../inventory/packaging.js';
 import { unitLabel as packageUnit } from '../../../inventory/stock.js';
+import { edition } from '../../../edition/edition.js';
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -32,14 +33,14 @@ export function ProductFacts({ product }: { product: Product }) {
           <Fact label="Nutrient grade">{product.agro.strength}</Fact>
           <Fact label={product.agro.productType === 'Seed' ? 'Crop and variety' : 'Use'}>{product.agro.application}</Fact>
         </>
-      ) : (
+      ) : edition.features.medicineFields ? (
         <>
           <Fact label="Strength">{[product.dosageStrength, product.dosageForm].filter(Boolean).join(' · ') || null}</Fact>
           <Fact label="Pack size">{product.packSize}</Fact>
         </>
-      )}
+      ) : null}
       <Fact label="Barcode">{product.barcode ? <span className="num">{product.barcode}</span> : null}</Fact>
-      {!product.agro && <Fact label="Generic name">{product.genericName}</Fact>}
+      {edition.features.medicineFields && <Fact label="Generic name">{product.genericName}</Fact>}
       <Fact label="Manufacturer">{product.manufacturer}</Fact>
       <Fact label="Reorder at">{product.reorderLevel}</Fact>
     </dl>

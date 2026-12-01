@@ -8,7 +8,7 @@ import { createDatabaseGateway } from './database/database.js';
 import { checkInstallation } from './database/edition-guard.js';
 import { LOCK_MINUTES, MAX_FAILED_LOGINS } from './modules/auth/auth.service.js';
 import { startServer, BIND_ADDRESS } from './server.js';
-import { clientHeaders, memoryLogger, silentLogger, TEST_SECRET, testConfig } from './test/helpers.js';
+import { clientHeaders, memoryLogger, silentLogger, TEST_SECRET, testConfig, isTestDatabaseUrl } from './test/helpers.js';
 
 /**
  * Integration tests against a real MySQL 8 database. They run only when TEST_DATABASE_URL points at a
@@ -17,8 +17,8 @@ import { clientHeaders, memoryLogger, silentLogger, TEST_SECRET, testConfig } fr
  */
 const url = process.env.TEST_DATABASE_URL?.trim() || '';
 const databaseName = url ? decodeURIComponent(new URL(url).pathname.slice(1)) : '';
-const enabled = url.startsWith('mysql://') && /test/i.test(databaseName);
-if (url && !enabled) throw new Error('TEST_DATABASE_URL must be a mysql:// URL whose database name contains "test".');
+const enabled = isTestDatabaseUrl(url);
+if (url && !enabled) throw new Error('TEST_DATABASE_URL must be a file: URL whose name contains "test" (src/test/sqlite-setup.ts makes them).');
 
 const PASSWORD = 'Owner-Pass-2026';
 const owner = { username: 'ama.owner', displayName: 'Ama Mensah', password: PASSWORD };
@@ -51,6 +51,18 @@ describe.skipIf(!enabled)('MySQL integration', () => {
       expect(settings).toMatchObject({ edition: 'DRUG_STORE', businessName: 'MedStock Drug Store', currencyCode: 'GHS' });
       expect(await checkInstallation(prisma, 'drug-store')).toBe('match');
       expect(await checkInstallation(prisma, 'agro-chemicals')).toBe('mismatch');
+    });
+
+    it('keeps the Supermarket edition and the other two apart, in both directions', async () => {
+      expect(await checkInstallation(prisma, 'supermarket')).toBe('claimed');
+      const settings = await prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+      expect(settings).toMatchObject({ edition: 'SUPERMARKET', businessName: 'MartStock Supermarket' });
+      expect(await checkInstallation(prisma, 'supermarket')).toBe('match');
+      expect(await checkInstallation(prisma, 'drug-store')).toBe('mismatch');
+      expect(await checkInstallation(prisma, 'agro-chemicals')).toBe('mismatch');
+      await clearAuthAndSettings();
+      await checkInstallation(prisma, 'drug-store');
+      expect(await checkInstallation(prisma, 'supermarket')).toBe('mismatch');
     });
 
     it('makes the API refuse the other edition’s database with 503', async () => {

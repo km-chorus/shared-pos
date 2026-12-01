@@ -1,6 +1,6 @@
 {
   "name": "@pos/api",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,9 @@
     "start": "node dist/server.js",
     "db:check": "node --env-file-if-exists=../../.env --import tsx src/scripts/db-check.ts",
     "owner:setup": "node --env-file-if-exists=../../.env --import tsx src/scripts/owner-setup.ts",
-    "bundle": "node scripts/bundle.mjs"
+    "bundle": "node scripts/bundle.mjs",
+    "db:migrate": "node --env-file-if-exists=../../.env --import tsx src/scripts/db-migrate.ts",
+    "db:import-mysql": "node --env-file-if-exists=../../.env --import tsx src/scripts/mysql-to-sqlite.ts"
   },
   "dependencies": {
     "@pos/database": "0.1.0",

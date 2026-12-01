@@ -104,6 +104,30 @@
   --pill-neutral-bg: #eff0e9;
 }
 
+/*
+ * Supermarket edition (MartStock): a deep retail blue on cool neutrals, clearly apart from the pharmacy green
+ * and the olive. Provisional for Supermarket Step 1; the till's full look is designed in Step 7.
+ */
+:root[data-edition='supermarket'] {
+  --frame: #f5f6f8;
+  --raised: #f8f9fb;
+  --active: #e8eef8;
+  --hover: #f1f4f9;
+  --border: #e2e6ed;
+  --rule: #edf0f4;
+  --control: #ccd3de;
+  --text: #141a24;
+  --muted: #525b6b;
+  --faint: #5f6878;
+  --accent: #1f4fa3;           /* retail blue: mark, main series, the one primary action */
+  --accent-hover: #183f83;
+  --accent-soft: #eaf0fa;
+  --accent-border: #c9d6ee;
+  --focus-ring: rgb(31 79 163 / 18%);
+  --grid: #e6e9ef;
+  --pill-neutral-bg: #edf0f4;
+}
+
 * { box-sizing: border-box; }
 html, body, #root { width: 100%; min-width: 760px; height: 100%; margin: 0; }
 body { color: var(--text); background: var(--frame); }
@@ -121,7 +145,7 @@ h1, h2, h3, p { margin: 0; }
 .app-sidebar { position: sticky; top: 0; z-index: 11; display: flex; border-right: 1px solid var(--border); background: var(--chrome); min-width: 0; height: 100vh; flex-direction: column; }
 .sidebar-top { display: flex; height: var(--topbar-height); border-bottom: 1px solid var(--border); flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 0 16px; }
 .brand-link { display: flex; min-width: 0; align-items: center; gap: 10px; color: inherit; text-decoration: none; border-radius: var(--radius-control); }
-.brand-mark { width: 28px; height: 28px; flex: none; }
+.brand-mark { width: 34px; height: 34px; flex: none; object-fit: contain; }
 .brand-copy { display: flex; min-width: 0; flex-direction: column; }
 .brand-name { overflow: hidden; font-size: 15px; font-weight: 650; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .brand-edition { color: var(--muted); font-size: var(--fs-small); line-height: 16px; white-space: nowrap; }
@@ -368,3 +392,20 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---------- Product photos (Supermarket edition) ---------- */
+/* The whole photo is always shown (contain), on white, never cropped or stretched. */
+.product-photo { display: block; width: 100%; height: 100%; object-fit: contain; }
+.product-photo.is-placeholder { display: flex; align-items: center; justify-content: center; color: var(--faint); background: var(--raised); font-size: 22px; font-weight: 600; letter-spacing: 0.04em; user-select: none; }
+.view-switch { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--control); border-radius: var(--radius-control); background: var(--surface); }
+.view-switch .icon-button { width: 30px; height: 28px; border-radius: 6px; color: var(--muted); }
+.view-switch .icon-button.is-active { color: var(--accent); background: var(--accent-soft); }
+/* Small photo beside a product name in tables and sales (Supermarket edition). */
+.name-with-thumb { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.name-stack { display: flex; min-width: 0; flex-direction: column; }
+.line-thumb { display: block; width: 36px; height: 36px; flex: none; overflow: hidden; padding: 2px; border: 1px solid var(--rule); border-radius: 7px; background: #ffffff; }
+.line-thumb .product-photo.is-placeholder { border-radius: 5px; font-size: 11px; }
+.items-cell .line-thumb { width: 26px; height: 26px; border-radius: 6px; }
+
+/* Chorvex POS, the maker of every edition (Settings, Application information). */
+.about-maker-logo { display: block; width: 132px; height: auto; }

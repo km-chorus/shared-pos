@@ -39,10 +39,12 @@ export async function startServer(environment: NodeJS.ProcessEnv = process.env):
 
   // Backup folders, leftovers of an interrupted run, and an interrupted restore (which keeps changes paused).
   await app.services.backups.init().catch((error: Error) => logger.error({ err: error.message }, 'Backup folder could not be prepared'));
+  // Google Drive uploads a previous run left part-way are set to resume; records of vanished files are marked.
+  await app.services.cloud.recover().catch((error: Error) => logger.error({ err: error.message }, 'Google Drive upload queue could not be recovered'));
 
   // The packaged app updates its own database before anything else touches it. A failure stops start-up.
   if (config.AUTO_MIGRATE && config.DATABASE_URL) {
-    await migrateToLatest({ databaseUrl: config.DATABASE_URL, migrationsDir: config.MIGRATIONS_DIR ?? DEFAULT_MIGRATIONS_DIR, mysqlBinDir: config.MYSQL_BIN_DIR, logger });
+    await migrateToLatest({ databaseUrl: config.DATABASE_URL, migrationsDir: config.MIGRATIONS_DIR ?? DEFAULT_MIGRATIONS_DIR, logger });
   }
 
   const databaseState = await database.status();
@@ -65,13 +67,18 @@ export async function startServer(environment: NodeJS.ProcessEnv = process.env):
     throw error;
   }
   logger.info({ address: BIND_ADDRESS, port: config.API_PORT }, 'Local API listening');
-  if (config.NODE_ENV !== 'test') app.services.backups.startScheduler();
+  if (config.NODE_ENV !== 'test') {
+    app.services.backups.startScheduler();
+    // Internet checks: now, then every 30 seconds. Uploads resume by themselves when it comes back.
+    app.services.network.start();
+  }
 
   let closing: Promise<void> | null = null;
   const close = () => {
     closing ??= (async () => {
       logger.info('Local API shutting down');
       app.services.backups.stopScheduler();
+      app.services.network.stop();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await database.disconnect().catch(() => undefined);
     })();

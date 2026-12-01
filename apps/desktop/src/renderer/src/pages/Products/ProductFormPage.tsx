@@ -107,13 +107,21 @@ export function ProductFormPage() {
       if (mode === 'edit' && loaded) {
         const result = await store.updateProduct(loaded.id, values, loaded.updatedAt);
         if (!result.ok) return refused(result);
-        store.showNotice('success', 'Saved.', `/products/${loaded.id}`);
+        const photo = await store.saveProductPhoto(loaded.id, values, loaded);
+        if (photo && !photo.ok) store.showNotice('error', `Saved, but the photo was not: ${photo.failure.message}`, `/products/${loaded.id}`);
+        else store.showNotice('success', 'Saved.', `/products/${loaded.id}`);
         leave(`/products/${loaded.id}`);
         return true;
       }
       const result = await store.createProduct(values);
       if (!result.ok) return refused(result);
       setServerErrors({});
+      const photo = await store.saveProductPhoto(result.data.id, values, null);
+      if (photo && !photo.ok) {
+        store.showNotice('error', `${result.data.name} was added, but its photo was not: ${photo.failure.message}`, `/products/${result.data.id}`);
+        leave(`/products/${result.data.id}`);
+        return true;
+      }
       if (intent === 'save-and-new') {
         const next = nextBlankForm(values, blank);
         setValues(next);

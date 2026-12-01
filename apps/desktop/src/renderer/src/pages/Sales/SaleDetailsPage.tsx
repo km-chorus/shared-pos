@@ -11,6 +11,7 @@ import { totalQuantity } from './utils/salesQuery.js';
 import '../Stock/stock.css';
 import './sales.css';
 import { soldItemName } from '../../inventory/packaging.js';
+import { LineThumb } from '../../components/ui/LineThumb.js';
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -125,10 +126,15 @@ export function SaleDetailsPage() {
               {sale.lines.map((line) => (
                 <tr key={line.productId}>
                   <td>
+                    <div className="name-with-thumb">
+                    <LineThumb product={store.getProduct(line.productId)} name={line.productName} />
+                    <div className="name-stack">
                     {store.getProduct(line.productId)
                       ? <Link className="row-title" to={`/products/${line.productId}`}>{line.productName}</Link>
                       : <span className="row-title">{line.productName}</span>}
                     {line.packaging && <span className="cell-sub">Packaging {line.packaging}</span>}
+                    </div>
+                    </div>
                   </td>
                   <td className="num code-text is-muted">{line.sku}</td>
                   <td className="is-end num">{line.quantity}</td>

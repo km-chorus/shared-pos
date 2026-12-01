@@ -1,17 +1,20 @@
-import { randomBytes } from 'node:crypto';
-import { existsSync, promises as fs } from 'node:fs';
-import { basename, extname, isAbsolute, join, parse as parsePath, resolve } from 'node:path';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream, existsSync, promises as fs } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join, parse as parsePath, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Logger } from 'pino';
+import { sqliteFilePath } from '@pos/database';
 import type { BackupStatusDto, BackupSummaryDto, BusinessEdition, RestoreJobDto, RestorePreflightDto } from '@pos/shared-types';
 import type { DatabaseGateway } from '../../database/database.js';
-import { EDITION_TO_DB } from '../../database/edition-guard.js';
-import { AppError } from '../../http/errors.js';
-import { BackupAuthError, BackupFormatError, decryptFile, encryptToFile, keyFromPassword, keyIdOf, readHeader, sameDigest, sha256File, type BackupHeader, type BackupKey } from './backup.crypto.js';
+import { EDITION_LABEL, EDITION_TO_DB } from '../../database/edition-guard.js';
 import {
-  appliedMigrations, applyMissingMigrations, checkDatabase, dropAllTables, dropScratch, DumpInspector, dumpDatabase, findMysqlTools,
-  loadDatabase, parseDatabaseUrl, resetScratch, runSql, scratchName, shippedMigrations, urlFor, type Migration, type MysqlTarget, type MysqlTools,
-} from './backup.mysql.js';
+  applyMigrationsToFileAsync, checkDatabaseFileAsync, copyDatabaseInto, integrityReportAsync, removeDatabaseFiles, shippedMigrations, SQLITE_HEADER, withDatabase, type Migration,
+} from '../../database/sqlite-file.js';
+import { AppError } from '../../http/errors.js';
+import {
+  BackupAuthError, BackupFormatError, decryptFile, encryptToFile, FORMAT_VERSION, keyFromPassword, keyIdOf, MYSQL_BACKUP_MESSAGE, MYSQL_FORMATS, PHOTO_NAME, readHeader, sameDigest, sha256File,
+  type BackupHeader, type BackupImageEntry, type BackupImageSource, type BackupKey,
+} from './backup.crypto.js';
 import { decide, localDate, MAX_ATTEMPTS, RETRY_DELAY_MS } from './backup.schedule.js';
 import { acquireLock, BackupPaths, BackupStore, defaultBackupRoot, isInside, writeJsonAtomic, type BackupConfig, type BackupKind, type BackupManifest } from './backup.store.js';
 
@@ -19,13 +22,22 @@ import { acquireLock, BackupPaths, BackupStore, defaultBackupRoot, isInside, wri
  * The backup system for this installation's edition. Runs inside the local API process; Electron main only
  * provides the key (protected by Windows) and the folder and file pickers.
  *
+ * A backup is a consistent copy of the SQLite database file (VACUUM INTO, taken while the till keeps working)
+ * and the product photos, encrypted into one .posbk file (format 3, see backup.crypto.ts). Before a backup is
+ * reported it is decrypted again and the copy inside is compared byte for byte with the one that was checked.
+ *
+ * A restore never writes into the live database until the very end: the backup is decrypted to a separate file,
+ * brought up to this version's schema and checked there; only then is its content copied into the live database
+ * with SQLite's online backup, as one transaction (all the old data or all the new, never a mixture). A plain copy
+ * of the previous data is kept until the restored data has passed its checks.
+ *
  * Every operation that reads or replaces the whole database runs one at a time (an in-process guard plus a
- * lock file shared with any other copy of the app). A restore puts the API in maintenance mode: every
- * request that could change data is refused until the restored database has been checked.
+ * lock file shared with any other copy of the app). A restore puts the API in maintenance mode: every request
+ * that could change data is refused, and while the file is swapped the database is closed to every request.
  */
 
 export interface BackupServiceOptions {
-  config: { DATABASE_URL?: string | undefined; edition: BusinessEdition; BACKUP_ROOT?: string | undefined; MYSQL_BIN_DIR?: string | undefined; MIGRATIONS_DIR?: string | undefined; APP_VERSION: string };
+  config: { DATABASE_URL?: string | undefined; edition: BusinessEdition; BACKUP_ROOT?: string | undefined; MIGRATIONS_DIR?: string | undefined; PRODUCT_IMAGES_DIR?: string | undefined; APP_VERSION: string };
   database: DatabaseGateway;
   logger: Logger;
   now?: () => Date;
@@ -34,16 +46,20 @@ export interface BackupServiceOptions {
 }
 
 const MARKER = '.medstock-agrostock-backup.json';
-const EDITION_CODE: Record<BusinessEdition, string> = { 'drug-store': 'ds', 'agro-chemicals': 'ag' };
+const EDITION_CODE: Record<BusinessEdition, string> = { 'drug-store': 'ds', 'agro-chemicals': 'ag', supermarket: 'sm' };
 const PREFLIGHT_TTL_MS = 15 * 60_000;
-const RESTORE_STEPS = ['Pause changes', 'Safety backup of the current data', 'Test the backup in the scratch database', 'Replace the data', 'Check the restored data', 'Resume'] as const;
+const RESTORE_STEPS = ['Pause changes', 'Safety backup of the current data', 'Prepare and check the backup\'s data', 'Replace the data', 'Check the restored data', 'Resume'] as const;
 const DEFAULT_MIGRATIONS = fileURLToPath(new URL('../../../../../packages/database/prisma/migrations', import.meta.url));
 
 const busy = (message: string) => new AppError(409, 'BACKUP_BUSY', message);
+const mysqlBackup = () => new AppError(409, 'BACKUP_FORMAT_MYSQL', MYSQL_BACKUP_MESSAGE);
 
 interface Preflight {
   token: string;
+  /** The private copy of the .posbk file that was checked (its photos are read from it during the restore). */
   staged: string;
+  /** The backup's database, decrypted, brought up to date and checked: the file that will be put in place. */
+  prepared: string;
   header: BackupHeader;
   key: BackupKey;
   missing: Migration[];
@@ -51,16 +67,30 @@ interface Preflight {
   dto: RestorePreflightDto;
 }
 
-interface Journal { startedAt: string; safetyBackupId: string; jobId: string }
+/**
+ * Written before the live data is replaced; tells start-up how to put things back if the app stops part-way:
+ * from the plain copy of the previous data (previousFile) if it is there and sound, otherwise the safety backup.
+ */
+interface Journal { startedAt: string; safetyBackupId: string; jobId: string; previousFile?: string | undefined }
+
+/** Is the start of a file SQLite's header? */
+async function looksLikeSqlite(file: string): Promise<boolean> {
+  const handle = await fs.open(file, 'r');
+  try {
+    const head = Buffer.alloc(SQLITE_HEADER.length);
+    await handle.read(head, 0, head.length, 0);
+    return head.equals(SQLITE_HEADER);
+  } finally {
+    await handle.close();
+  }
+}
 
 export class BackupService {
   readonly paths: BackupPaths;
   readonly store: BackupStore;
   maintenance = false;
   private key: BackupKey | null = null;
-  private tools: MysqlTools | null | undefined;
   private running: BackupStatusDto['running'] = null;
-  private scratchOk: boolean | null = null;
   private preflights = new Map<string, Preflight>();
   private job: RestoreJobDto | null = null;
   private interrupted: Journal | null = null;
@@ -81,15 +111,18 @@ export class BackupService {
 
   async init(): Promise<void> {
     await this.paths.ensure();
-    // Leftovers of a run that stopped part-way are never backups: remove them.
+    const journal = await fs.readFile(this.journalFile(), 'utf8').then((text) => JSON.parse(text) as Journal).catch(() => null);
+    // Leftovers of a run that stopped part-way are never backups: remove them (but not the file an interrupted
+    // restore set aside, which recovery puts back).
     for (const folder of ['tmp', 'staging'] as const) {
       for (const name of await fs.readdir(this.paths.folder(folder)).catch(() => [] as string[])) {
-        if (!name.startsWith('failed-')) await fs.rm(join(this.paths.folder(folder), name), { force: true, recursive: true }).catch(() => undefined);
+        const path = join(this.paths.folder(folder), name);
+        if (name.startsWith('failed-') || (journal?.previousFile && resolve(path) === resolve(journal.previousFile))) continue;
+        await fs.rm(path, { force: true, recursive: true }).catch(() => undefined);
       }
     }
-    const journal = await fs.readFile(this.journalFile(), 'utf8').then((text) => JSON.parse(text) as Journal).catch(() => null);
     if (journal) {
-      // A restore stopped while replacing data. Writes stay blocked until the safety backup is put back.
+      // A restore stopped while replacing data. Writes stay blocked until the previous data is put back.
       this.interrupted = journal;
       this.maintenance = true;
       this.options.logger.error({ safetyBackupId: journal.safetyBackupId }, 'A restore was interrupted; data changes are paused until recovery');
@@ -126,14 +159,10 @@ export class BackupService {
   }
 
   private journalFile() { return join(this.paths.dir, 'restore-journal.json'); }
-  private target(): MysqlTarget {
+  /** The live database file. */
+  private databaseFile(): string {
     if (!this.options.config.DATABASE_URL) throw new AppError(503, 'DATABASE_UNAVAILABLE', 'The database connection is not configured.');
-    return parseDatabaseUrl(this.options.config.DATABASE_URL);
-  }
-  private async requireTools(): Promise<MysqlTools> {
-    if (this.tools === undefined) this.tools = await findMysqlTools(this.options.config.MYSQL_BIN_DIR);
-    if (!this.tools) throw new AppError(503, 'MYSQL_TOOLS_MISSING', 'mysqldump and mysql were not found. Install MySQL Server 8 or set MYSQL_BIN_DIR.');
-    return this.tools;
+    return sqliteFilePath(this.options.config.DATABASE_URL);
   }
   private requireKey(): BackupKey {
     if (!this.key) throw new AppError(409, 'BACKUP_KEY_MISSING', 'Set a backup recovery password in Settings before backups can run.');
@@ -169,7 +198,7 @@ export class BackupService {
   /** A backup now (owner's button, the schedule, or before a restore). Verified before it is reported. */
   async backupNow(trigger: 'manual' | 'scheduled', scheduledFor: string | null = null): Promise<BackupSummaryDto> {
     return this.exclusive('backup', async () => {
-      const manifest = await this.makeBackup(trigger === 'scheduled' ? 'daily' : 'daily', trigger, scheduledFor);
+      const manifest = await this.makeBackup('daily', trigger, scheduledFor);
       await this.afterBackup(manifest, trigger === 'scheduled');
       return summary((await this.store.manifest(manifest.id)) ?? manifest);
     });
@@ -177,42 +206,55 @@ export class BackupService {
 
   private async makeBackup(kind: BackupKind, trigger: BackupManifest['trigger'], scheduledFor: string | null): Promise<BackupManifest> {
     const key = this.requireKey();
-    const tools = await this.requireTools();
-    const target = this.target();
+    const databaseFile = this.databaseFile();
     if ((await this.options.database.status()) !== 'connected') throw new AppError(503, 'DATABASE_UNAVAILABLE', 'The database is not available, so no backup could be made.');
     const prisma = await this.options.database.client();
-    const engines = await prisma.$queryRaw<Array<{ name: string; engine: string | null }>>`SELECT TABLE_NAME AS name, ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`;
-    const notInnoDb = engines.filter((table) => table.engine?.toUpperCase() !== 'INNODB');
-    if (notInnoDb.length > 0) throw new AppError(500, 'BACKUP_ENGINE', `Table ${notInnoDb[0]!.name} does not use InnoDB, so a consistent backup is not possible.`);
-    const [{ bytes } = { bytes: 0 }] = await prisma.$queryRaw<Array<{ bytes: unknown }>>`SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) AS bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()`;
-    await this.checkSpace(Number(bytes));
-    const migrations = await appliedMigrations(prisma);
+    const fileBytes = (await fs.stat(databaseFile).catch(() => ({ size: 0 }))).size + (await fs.stat(`${databaseFile}-wal`).catch(() => ({ size: 0 }))).size;
+    // The copy, the encrypted file and the copy read back to verify it.
+    await this.checkSpace(fileBytes * 3);
 
     const created = this.now();
     const stamp = `${localDate(created).replace(/-/g, '')}-${String(created.getHours()).padStart(2, '0')}${String(created.getMinutes()).padStart(2, '0')}${String(created.getSeconds()).padStart(2, '0')}`;
     const id = `${EDITION_CODE[this.options.config.edition]}-${kind}-${stamp}-${randomBytes(3).toString('hex')}`;
     const partial = this.paths.tempFile('.posbk.partial');
-    this.step('Writing the encrypted backup');
+    const snapshot = this.paths.tempFile('.db');
+    const readBack = this.paths.tempFile('.db');
     try {
-      await dumpDatabase(tools, target, this.paths.tempFile('.cnf'), (stdout) => encryptToFile(stdout as never, partial, key, {
-        backupId: id, edition: this.options.config.edition, createdAt: created.toISOString(), database: target.database, appVersion: this.options.config.APP_VERSION, migrations,
-      }));
-      // Not a backup until it has been read back: decrypt it fully (tamper check) and inspect the dump.
+      // 1. A consistent copy of the database as of this moment, through the service's own connection, so it is
+      //    taken between two operations (never in the middle of a sale) and the till waits only for the copy.
+      this.step('Copying the database');
+      await prisma.$executeRawUnsafe(`VACUUM INTO '${snapshot.replace(/'/g, "''")}'`);
+      // 2. The copy is checked before it is encrypted: SQLite's integrity and foreign-key checks, every table,
+      //    the edition, and stock that agrees with its movement history.
+      this.step('Checking the copy');
+      const check = await checkDatabaseFileAsync(snapshot, EDITION_TO_DB[this.options.config.edition]);
+      if (!check.ok) throw new Error(`The database copy failed its check: ${check.problems.join(' ')}`);
+      const snapshotSha = await sha256File(snapshot);
+
+      // 3. Encrypt the photos and the copy.
+      this.step('Writing the encrypted backup');
+      const photos = await this.photosToBackUp(prisma);
+      await encryptToFile(createReadStream(snapshot), partial, key, {
+        backupId: id, edition: this.options.config.edition, createdAt: created.toISOString(), database: basename(databaseFile), appVersion: this.options.config.APP_VERSION, migrations: check.migrations,
+      }, photos.included);
+
+      // 4. Not a backup until it has been read back: decrypt it fully (tamper check, every photo's checksum) and
+      //    compare the database inside with the copy that was checked.
       this.step('Verifying the backup');
-      const inspector = new DumpInspector();
-      await decryptFile(partial, key, inspector);
-      const inspection = inspector.result();
-      if (!inspection.ok) throw new Error(`The new backup failed its check: ${inspection.problems.join(' ')}`);
+      const read = await decryptFile(partial, key, createWriteStream(readBack, { flags: 'wx' }));
+      if (!sameDigest(await sha256File(readBack), snapshotSha)) throw new Error('The new backup failed its check: the database read back from it differs from the copy.');
+      if (read.images.length !== photos.included.length) throw new Error('The new backup failed its check: its product photos are incomplete.');
+      if (photos.missing.length > 0) await this.log('backup', 'failure', `${photos.missing.length} product photo file${photos.missing.length === 1 ? ' was' : 's were'} missing from this computer and could not be included (${photos.missing.slice(0, 3).join(', ')}${photos.missing.length > 3 ? '…' : ''}).`);
       const sha256 = await sha256File(partial);
       const { size } = await fs.stat(partial);
       const relativeFile = join(kind, `${id}.posbk`);
       await fs.rename(partial, this.paths.backupFile(relativeFile));
       const config = await this.store.readConfig();
       const manifest: BackupManifest = {
-        id, kind, edition: this.options.config.edition, database: target.database, createdAt: created.toISOString(), scheduledFor, trigger,
-        appVersion: this.options.config.APP_VERSION, formatVersion: 1, encryption: 'aes-256-gcm+hkdf-sha256+scrypt/1', keyId: key.keyId, migrations,
-        file: relativeFile, size, sha256, tables: inspection.tables.length,
-        verification: { level: 'integrity-verified', checkedAt: this.now().toISOString(), message: `${inspection.tables.length} tables; decrypts and passes its tamper check.` },
+        id, kind, edition: this.options.config.edition, database: basename(databaseFile), createdAt: created.toISOString(), scheduledFor, trigger,
+        appVersion: this.options.config.APP_VERSION, formatVersion: FORMAT_VERSION, encryption: 'aes-256-gcm+hkdf-sha256+scrypt/1', keyId: key.keyId, migrations: check.migrations,
+        file: relativeFile, size, sha256, tables: check.tables, images: read.images.length,
+        verification: { level: 'integrity-verified', checkedAt: this.now().toISOString(), message: `${check.tables} tables, ${check.products} products, ${check.sales} sales${read.images.length > 0 ? `, ${read.images.length} product photo files` : ''}; database checks pass, and it decrypts and passes its tamper check.` },
         usb: { status: config.usb && kind !== 'pre-restore' ? 'pending' : 'not-configured', copiedAt: null, message: null },
         cloud: { status: this.cloud?.wanted && kind !== 'pre-restore' ? 'pending' : 'not-configured', fileId: null, uploadedAt: null, message: null },
       };
@@ -226,11 +268,73 @@ export class BackupService {
       await this.store.updateState({ lastFailure: { at: this.now().toISOString(), message } });
       await this.log('backup', 'failure', message);
       throw error instanceof AppError ? error : new AppError(500, 'BACKUP_FAILED', message);
+    } finally {
+      await removeDatabaseFiles(snapshot).catch(() => undefined);
+      await removeDatabaseFiles(readBack).catch(() => undefined);
     }
   }
 
+  /**
+   * The product photos the database refers to, read from the photo folder: each one's name, size and SHA-256.
+   * Files that are missing are listed, not fatal: the backup still protects every record.
+   */
+  private async photosToBackUp(prisma: Awaited<ReturnType<DatabaseGateway['client']>>): Promise<{ included: BackupImageSource[]; missing: string[] }> {
+    const folder = this.options.config.PRODUCT_IMAGES_DIR;
+    if (!folder) return { included: [], missing: [] };
+    const rows = await prisma.product.findMany({ where: { imageFileName: { not: null } }, select: { imageFileName: true, imageThumbFileName: true } });
+    const names = [...new Set(rows.flatMap((row) => [row.imageFileName, row.imageThumbFileName]).filter((name): name is string => Boolean(name && PHOTO_NAME.test(name))))].sort();
+    const included: BackupImageSource[] = [];
+    const missing: string[] = [];
+    for (const name of names) {
+      const path = join(folder, name);
+      const data = await fs.readFile(path).catch(() => null);
+      if (!data) { missing.push(name); continue; }
+      included.push({ name, path, size: data.length, sha256: createHash('sha256').update(data).digest('hex') });
+    }
+    return { included, missing };
+  }
+
+  /**
+   * Puts restored photos in the photo folder. Photos are named by their checksum, so a file already there is the
+   * same picture and is kept; nothing in the folder is ever deleted or overwritten here.
+   */
+  private async placePhotos(stagingFolder: string, entries: BackupImageEntry[]): Promise<number> {
+    const folder = this.options.config.PRODUCT_IMAGES_DIR;
+    if (!folder || entries.length === 0) return 0;
+    await fs.mkdir(folder, { recursive: true });
+    let placed = 0;
+    for (const entry of entries) {
+      const target = join(folder, entry.name);
+      if (existsSync(target)) continue;
+      await fs.copyFile(join(stagingFolder, entry.name), `${target}.restoring`);
+      await fs.rename(`${target}.restoring`, target);
+      placed += 1;
+    }
+    return placed;
+  }
+
+  /** A decryption handler that writes each checked photo into a staging folder (used before photos are trusted). */
+  private photoStager(stagingFolder: string): (entry: BackupImageEntry, data: Buffer) => Promise<void> {
+    return async (entry, data) => {
+      if (!PHOTO_NAME.test(entry.name)) throw new Error('Unexpected photo name in the backup.');
+      await fs.mkdir(stagingFolder, { recursive: true });
+      await fs.writeFile(join(stagingFolder, entry.name), data);
+    };
+  }
+
+  /** Product photos the restored database refers to that are not in the photo folder (a count for the message). */
+  private async missingPhotoCount(): Promise<number> {
+    const folder = this.options.config.PRODUCT_IMAGES_DIR;
+    if (!folder) return 0;
+    const prisma = await this.options.database.client();
+    const rows = await prisma.product.findMany({ where: { imageFileName: { not: null } }, select: { imageFileName: true, imageThumbFileName: true } });
+    let missing = 0;
+    for (const name of rows.flatMap((row) => [row.imageFileName, row.imageThumbFileName])) if (name && !existsSync(join(folder, name))) missing += 1;
+    return missing;
+  }
+
   private async afterBackup(manifest: BackupManifest, restoreTest: boolean): Promise<void> {
-    if (restoreTest && (await this.scratchUsable())) {
+    if (restoreTest) {
       this.step('Test-restoring the backup');
       await this.restoreTest(manifest).catch(() => undefined);
     }
@@ -272,9 +376,24 @@ export class BackupService {
     });
   }
 
+  /**
+   * Decrypts a backup into a separate database file (`target`), checking its photos on the way. Refuses MySQL-era
+   * backups. The file is a plain SQLite file afterwards; nothing else is touched.
+   */
+  private async decryptToFile(file: string, key: BackupKey, target: string, onImage?: (entry: BackupImageEntry, data: Buffer) => Promise<void>) {
+    const { header } = await readHeader(file);
+    if ((MYSQL_FORMATS as readonly number[]).includes(header.format)) throw mysqlBackup();
+    const read = await decryptFile(file, key, createWriteStream(target, { flags: 'wx' }), onImage ? { onImage } : {});
+    if (!(await looksLikeSqlite(target))) throw new BackupFormatError('The backup does not contain a database file.');
+    return read;
+  }
+
   private async integrityCheck(manifest: BackupManifest): Promise<void> {
     const file = this.paths.backupFile(manifest.file);
     const problems: string[] = [];
+    let photos = 0;
+    let tables = 0;
+    const copy = this.paths.tempFile('.db');
     try {
       if (!existsSync(file)) throw new Error('The backup file is missing.');
       const { size } = await fs.stat(file);
@@ -282,37 +401,41 @@ export class BackupService {
       if (!sameDigest(await sha256File(file), manifest.sha256)) throw new Error('The checksum does not match: the file has been changed or damaged.');
       const { header } = await readHeader(file);
       if (header.backupId !== manifest.id || header.edition !== manifest.edition) throw new Error('The file does not match its record.');
+      if ((MYSQL_FORMATS as readonly number[]).includes(header.format)) throw new Error(MYSQL_BACKUP_MESSAGE);
       const key = this.key && this.key.keyId === header.keyId ? this.key : null;
       if (!key) throw new Error('This backup was made with a different recovery password; it can be checked when restoring with that password.');
-      const inspector = new DumpInspector();
-      await decryptFile(file, key, inspector);
-      const inspection = inspector.result();
-      if (!inspection.ok) problems.push(...inspection.problems);
+      const read = await this.decryptToFile(file, key, copy);
+      photos = read.images.length;
+      if (read.images.length !== manifest.images) problems.push(`The backup holds ${read.images.length} product photo files; its record says ${manifest.images}.`);
+      // SQLite's own checks on the database inside: page structure, indexes and foreign keys (in the worker thread).
+      const report = await integrityReportAsync(copy);
+      problems.push(...report.problems);
+      tables = report.tables;
     } catch (error) {
       problems.push((error as Error).message);
+    } finally {
+      await removeDatabaseFiles(copy).catch(() => undefined);
     }
     const ok = problems.length === 0;
-    await this.store.saveManifest({ ...manifest, verification: { level: ok ? (manifest.verification.level === 'restore-tested' ? 'restore-tested' : 'integrity-verified') : 'failed', checkedAt: this.now().toISOString(), message: ok ? 'Checksum, tamper check and dump structure all pass.' : problems.join(' ') } });
+    await this.store.saveManifest({ ...manifest, verification: { level: ok ? (manifest.verification.level === 'restore-tested' ? 'restore-tested' : 'integrity-verified') : 'failed', checkedAt: this.now().toISOString(), message: ok ? `Checksum, tamper check${photos > 0 ? `, ${photos} product photo files` : ''} and the database's own checks (${tables} tables) all pass.` : problems.join(' ') } });
     await this.log('verify', ok ? 'success' : 'failure', ok ? `Backup ${manifest.id} verified.` : `Backup ${manifest.id} failed verification: ${problems.join(' ')}`, manifest.id);
     if (!ok) throw new AppError(422, 'BACKUP_DAMAGED', problems.join(' '));
   }
 
-  /** Loads the backup into the scratch database and checks it: the strongest proof that it can be restored. */
+  /**
+   * Restores the backup into a separate test file, brings it up to this version and checks it exactly as a real
+   * restore would: the strongest proof that it can be restored. The live database is never touched.
+   */
   private async restoreTest(manifest: BackupManifest): Promise<void> {
     await this.integrityCheck(manifest);
-    const tools = await this.requireTools();
-    const target = this.target();
     const key = this.requireKey();
     const file = this.paths.backupFile(manifest.file);
+    const test = this.paths.tempFile('.db');
     this.inUse.add(manifest.id);
     try {
-      await this.prepareScratch(tools, target);
-      await loadDatabase(tools, target, scratchName(target.database), this.paths.tempFile('.cnf'), (stdin) => decryptFile(file, key, stdin));
-      const missing = await this.missingMigrations(manifest.migrations);
-      await applyMissingMigrations(tools, target, scratchName(target.database), missing, () => this.paths.tempFile('.cnf'));
-      const check = await checkDatabase(urlFor(target, scratchName(target.database)), EDITION_TO_DB[this.options.config.edition]);
-      if (!check.ok) throw new Error(check.problems.join(' '));
-      await this.store.saveManifest({ ...manifest, verification: { level: 'restore-tested', checkedAt: this.now().toISOString(), message: `Restored into a test database: ${check.tables} tables, ${check.products} products, ${check.movements} stock movements.` } });
+      await this.decryptToFile(file, key, test);
+      const check = await this.prepareFile(test, manifest.migrations);
+      await this.store.saveManifest({ ...manifest, verification: { level: 'restore-tested', checkedAt: this.now().toISOString(), message: `Restored into a test copy: ${check.tables} tables, ${check.products} products, ${check.movements} stock movements, ${check.sales} sales.` } });
       await this.log('verify', 'success', `Backup ${manifest.id} restore-tested.`, manifest.id);
     } catch (error) {
       const message = error instanceof AppError ? error.message : `Test restore failed: ${(error as Error).message}`;
@@ -322,31 +445,20 @@ export class BackupService {
       throw error instanceof AppError ? error : new AppError(422, 'BACKUP_RESTORE_TEST_FAILED', message);
     } finally {
       this.inUse.delete(manifest.id);
-      await dropScratch(tools, target, this.paths.tempFile('.cnf'));
+      await removeDatabaseFiles(test).catch(() => undefined);
     }
   }
 
-  private async prepareScratch(tools: MysqlTools, target: MysqlTarget): Promise<void> {
-    try {
-      await resetScratch(tools, target, this.paths.tempFile('.cnf'));
-      this.scratchOk = true;
-    } catch {
-      this.scratchOk = false;
-      throw new AppError(409, 'SCRATCH_DATABASE_UNAVAILABLE', `The scratch database ${scratchName(target.database)} can't be used. A MySQL administrator needs to run: GRANT ALL PRIVILEGES ON \`${scratchName(target.database)}\`.* TO '${target.user}'@'localhost';`);
-    }
-  }
-
-  private async scratchUsable(): Promise<boolean> {
-    if (this.scratchOk !== null) return this.scratchOk;
-    try {
-      const tools = await this.requireTools();
-      const target = this.target();
-      await this.prepareScratch(tools, target);
-      await dropScratch(tools, target, this.paths.tempFile('.cnf'));
-      return true;
-    } catch {
-      return false;
-    }
+  /**
+   * Brings a restored database file up to this version (the shipped migrations it lacks, each in a transaction)
+   * and checks it: integrity, foreign keys, every table, the edition and stock against its history.
+   */
+  private async prepareFile(file: string, backupMigrations: string[]) {
+    const missing = await this.missingMigrations(backupMigrations);
+    if (missing.length > 0) await applyMigrationsToFileAsync(file, missing);
+    const check = await checkDatabaseFileAsync(file, EDITION_TO_DB[this.options.config.edition]);
+    if (!check.ok) throw new Error(check.problems.join(' '));
+    return check;
   }
 
   private async missingMigrations(backupMigrations: string[]): Promise<Migration[]> {
@@ -527,13 +639,13 @@ export class BackupService {
     const usbFolder = config.usb ? await this.locateUsb() : null;
     const decision = decide(this.now(), config.schedule.time, state);
     const verified = manifests.find((manifest) => manifest.verification.level === 'integrity-verified' || manifest.verification.level === 'restore-tested');
-    if (this.tools === undefined) this.tools = await findMysqlTools(this.options.config.MYSQL_BIN_DIR);
     return {
       edition: this.options.config.edition,
       keyReady: this.key !== null,
       keyId: this.key?.keyId ?? null,
-      toolsFound: this.tools !== null,
-      scratchAvailable: this.scratchOk,
+      // SQLite is built in: backups need no separate tools, and test restores use a file of their own.
+      toolsFound: true,
+      scratchAvailable: true,
       storage: { folder: this.paths.dir, freeBytes: await this.freeBytes() },
       schedule: { enabled: config.schedule.enabled, time: config.schedule.time, nextAt: config.schedule.enabled && this.key ? decision.nextAt.toISOString() : null, lastScheduledDate: state.lastScheduledDate },
       retention: config.retention,
@@ -610,6 +722,7 @@ export class BackupService {
     return 'idle';
   }
 
+
   /* ---------- Restore ---------- */
 
   async preflight(source: { backupId: string } | { filePath: string; from: 'usb' | 'file' | 'cloud' }, password?: string): Promise<RestorePreflightDto> {
@@ -635,13 +748,15 @@ export class BackupService {
     // Work on a private copy, so the file that is checked is exactly the file that is restored.
     const token = randomBytes(24).toString('hex');
     const staged = join(this.paths.folder('staging'), `${token}.posbk`);
+    const prepared = join(this.paths.folder('staging'), `${token}.db`);
     await fs.copyFile(original, staged);
     const checks: string[] = [];
     try {
       const { header } = await readHeader(staged);
-      checks.push('Recognised backup format (version 1).');
+      if ((MYSQL_FORMATS as readonly number[]).includes(header.format)) throw mysqlBackup();
+      checks.push(`Recognised backup format (version ${header.format}).`);
       if (header.edition !== this.options.config.edition) {
-        throw new AppError(409, 'BACKUP_EDITION_MISMATCH', `This backup belongs to the ${header.edition === 'drug-store' ? 'Drug Store' : 'Agro-Chemicals'} edition and can't be restored here.`);
+        throw new AppError(409, 'BACKUP_EDITION_MISMATCH', `This backup belongs to the ${EDITION_LABEL[header.edition as BusinessEdition] ?? 'another'} edition and can't be restored here.`);
       }
       checks.push('Made by this edition.');
       if (manifest) {
@@ -657,19 +772,26 @@ export class BackupService {
       } else {
         throw new AppError(400, 'BACKUP_PASSWORD_REQUIRED', 'Enter the recovery password that was set when this backup was made.');
       }
-      const inspector = new DumpInspector();
+      let read: Awaited<ReturnType<typeof decryptFile>>;
       try {
-        await decryptFile(staged, key, inspector);
+        read = await this.decryptToFile(staged, key, prepared);
       } catch (error) {
         if (error instanceof BackupAuthError || error instanceof BackupFormatError) throw new AppError(422, 'BACKUP_DAMAGED', error.message);
         throw error;
       }
       checks.push('Decrypts and passes its tamper check.');
-      const inspection = inspector.result();
-      if (!inspection.ok) throw new AppError(422, 'BACKUP_DAMAGED', `The backup is not usable: ${inspection.problems.join(' ')}`);
-      checks.push(`Complete database dump with ${inspection.tables.length} tables.`);
+      if (read.images.length > 0) checks.push(`${read.images.length} product photo files, each matching its checksum.`);
       const missing = await this.missingMigrations(header.migrations);
-      checks.push(missing.length === 0 ? 'Same database version as this app.' : `Older database version: ${missing.length} update(s) will be applied after restoring.`);
+      // The backup's data is brought up to date and checked in its own file now, before anything is replaced.
+      let check: Awaited<ReturnType<BackupService['prepareFile']>>;
+      try {
+        check = await this.prepareFile(prepared, header.migrations);
+      } catch (error) {
+        if (error instanceof AppError) throw error;
+        throw new AppError(422, 'BACKUP_DAMAGED', `The backup is not usable: ${(error as Error).message}`);
+      }
+      checks.push(`Complete database with ${check.tables} tables: ${check.products} products, ${check.sales} sales, ${check.movements} stock movements. Its integrity and stock checks pass.`);
+      checks.push(missing.length === 0 ? 'Same database version as this app.' : `Older database version: ${missing.length} update(s) applied to the restored copy and checked.`);
       const newer = (await this.store.manifests()).filter((item) => item.kind !== 'pre-restore' && item.createdAt > header.createdAt).length;
       const warnings = ['Restoring replaces ALL current data (products, stock, sales, settings and the owner account) with the data in this backup.'];
       if (newer > 0) warnings.push(`There ${newer === 1 ? 'is 1 newer backup' : `are ${newer} newer backups`}: anything recorded after this backup was made will be lost.`);
@@ -680,11 +802,12 @@ export class BackupService {
         schema: { status: missing.length === 0 ? 'same' : 'older', backupVersion: header.migrations.at(-1) ?? null, appVersion: (await shippedMigrations(this.options.config.MIGRATIONS_DIR ?? DEFAULT_MIGRATIONS)).at(-1)?.name ?? null, migrationsToApply: missing.length },
         checks, newerBackups: newer, warnings,
       };
-      this.preflights.set(token, { token, staged, header, key, missing, expiresAt: Date.now() + PREFLIGHT_TTL_MS, dto });
+      this.preflights.set(token, { token, staged, prepared, header, key, missing, expiresAt: Date.now() + PREFLIGHT_TTL_MS, dto });
       await this.log('restore', 'info', `Restore check passed for backup ${header.backupId} (${sourceKind}).`, header.backupId);
       return dto;
     } catch (error) {
       await fs.rm(staged, { force: true });
+      await removeDatabaseFiles(prepared).catch(() => undefined);
       if (error instanceof AppError) {
         await this.log('restore', 'failure', `Restore check failed: ${error.message}`);
         throw error;
@@ -700,6 +823,7 @@ export class BackupService {
       if (preflight.expiresAt < Date.now()) {
         this.preflights.delete(token);
         void fs.rm(preflight.staged, { force: true });
+        void removeDatabaseFiles(preflight.prepared).catch(() => undefined);
       }
     }
   }
@@ -733,6 +857,7 @@ export class BackupService {
         this.maintenance = this.interrupted !== null;
         if (job.state === 'running') this.finish(job, 'failed-unchanged', error.message);
         await fs.rm(preflight.staged, { force: true });
+        await removeDatabaseFiles(preflight.prepared).catch(() => undefined);
       });
     return job;
   }
@@ -740,7 +865,8 @@ export class BackupService {
   private mark(job: RestoreJobDto, index: number, state: 'running' | 'done' | 'failed', message: string | null = null) {
     job.steps[index] = { name: RESTORE_STEPS[index]!, state, message };
     if (state === 'running') { job.step = RESTORE_STEPS[index]!; this.step(job.step); }
-  }
+    // For the support log: each step and how long the restore has taken so far.
+    this.options.logger.info({ restoreStep: RESTORE_STEPS[index], state, elapsedMs: Date.now() - Date.parse(job.startedAt) }, 'Restore step');  }
 
   private finish(job: RestoreJobDto, state: RestoreJobDto['state'], message: string) {
     job.state = state;
@@ -748,10 +874,23 @@ export class BackupService {
     job.finishedAt = this.now().toISOString();
   }
 
+  /**
+   * The restored data's last touches, in its own file before it is put in place: the sessions it holds are ended
+   * (sign in again), and this device gets its own identity (the data keeps its identity; the computer the backup
+   * came from may still be running).
+   */
+  private finishPreparedFile(file: string): void {
+    withDatabase(file, (db) => {
+      const now = this.now().getTime();
+      db.prepare("UPDATE sessions SET revokedAt = ?, revokeReason = 'restore' WHERE revokedAt IS NULL").run(now);
+      const identity = db.prepare('SELECT databaseId FROM installation WHERE id = 1').get() as { databaseId?: string } | undefined;
+      if (identity?.databaseId) db.prepare('UPDATE installation SET deviceId = ?, deviceSince = ? WHERE id = 1').run(randomUUID(), now);
+      else db.prepare('INSERT INTO installation (id, databaseId, deviceId, createdAt, deviceSince) VALUES (1, ?, ?, ?, ?)').run(randomUUID(), randomUUID(), now, now);
+    });
+  }
+
   private async runRestore(job: RestoreJobDto, preflight: Preflight): Promise<{ state: RestoreJobDto['state']; message: string; maintenance: boolean }> {
-    const tools = await this.requireTools();
-    const target = this.target();
-    const tempCnf = () => this.paths.tempFile('.cnf');
+    const live = this.databaseFile();
     let current = 0;
     try {
       // 1. Pause changes: maintenance is already on; let requests already under way finish.
@@ -766,99 +905,149 @@ export class BackupService {
       job.safetyBackupId = safety.id;
       this.mark(job, 1, 'done', `Safety backup ${safety.id} made and verified.`);
 
-      // 3. Prove the backup restores cleanly into the scratch database before touching live data.
+      // 3. The backup's data, already decrypted, brought up to date and checked in its own file: checked once more
+      //    (nothing may have changed it since), then its sessions ended and this device's identity given to it.
       current = 2;
       this.mark(job, 2, 'running');
-      await this.prepareScratch(tools, target);
-      await loadDatabase(tools, target, scratchName(target.database), tempCnf(), (stdin) => decryptFile(preflight.staged, preflight.key, stdin));
-      await applyMissingMigrations(tools, target, scratchName(target.database), preflight.missing, tempCnf);
-      const staged = await checkDatabase(urlFor(target, scratchName(target.database)), EDITION_TO_DB[this.options.config.edition]);
-      if (!staged.ok) throw new Error(`The backup did not restore cleanly in the test database: ${staged.problems.join(' ')}`);
-      this.mark(job, 2, 'done', `${staged.tables} tables, ${staged.products} products, ${staged.movements} stock movements.`);
+      const check = await checkDatabaseFileAsync(preflight.prepared, EDITION_TO_DB[this.options.config.edition]);
+      if (!check.ok) throw new Error(`The backup's data did not pass its checks: ${check.problems.join(' ')}`);
+      this.finishPreparedFile(preflight.prepared);
+      this.mark(job, 2, 'done', `${check.tables} tables, ${check.products} products, ${check.sales} sales, ${check.movements} stock movements.`);
     } catch (error) {
       this.mark(job, current, 'failed', (error as Error).message);
       await this.log('restore', 'failure', `Restore stopped before any data was replaced: ${(error as Error).message}`, preflight.header.backupId);
-      await this.cleanUpRestore(tools, target, preflight, true);
+      await this.cleanUpRestore(preflight, true);
       return { state: 'failed-unchanged', message: `Nothing was changed. ${(error as Error).message}`, maintenance: false };
     }
 
-    // 4. Replace the live data. From here a journal records how to recover if the app stops part-way.
-    const journal: Journal = { startedAt: this.now().toISOString(), safetyBackupId: job.safetyBackupId!, jobId: job.id };
-    await writeJsonAtomic(this.journalFile(), journal);
+    // 4. Replace the live data. First a plain copy of what is there now (for a quick, exact rollback), then a
+    //    journal records how to recover if the app stops part-way, then the restored data is copied in.
+    const previousFile = join(this.paths.folder('staging'), `previous-${job.id}.db`);
+    const journal: Journal = { startedAt: this.now().toISOString(), safetyBackupId: job.safetyBackupId!, jobId: job.id, previousFile };
+    let photoStaging: string | null = null;
+    let replaced = false;
     try {
       current = 3;
       this.mark(job, 3, 'running');
-      await this.options.database.reset();
-      await dropAllTables(tools, target, target.database, tempCnf());
-      await loadDatabase(tools, target, target.database, tempCnf(), (stdin) => decryptFile(preflight.staged, preflight.key, stdin));
-      await applyMissingMigrations(tools, target, target.database, preflight.missing, tempCnf);
+      const prisma = await this.options.database.client();
+      await prisma.$executeRaw`VACUUM INTO ${previousFile}`;
+      await writeJsonAtomic(this.journalFile(), journal);
+      // The service's connection is closed while the data is replaced, and requests are answered "unavailable".
+      await this.options.database.suspend();
+      replaced = true;
+      await copyDatabaseInto(preflight.prepared, live);
       this.mark(job, 3, 'done');
 
-      // 5. Check the restored database, end the sessions it contains, reconnect.
+      // 5. Check the restored database, reconnect; then put its photos in place.
       current = 4;
       this.mark(job, 4, 'running');
-      await this.validateLive(tools, target);
-      this.mark(job, 4, 'done');
+      await this.validateLive();
+      photoStaging = join(this.paths.folder('staging'), `photos-${job.id}`);
+      const scratch = this.paths.tempFile('.db');
+      let photos: BackupImageEntry[] = [];
+      try {
+        photos = (await this.decryptToFile(preflight.staged, preflight.key, scratch, this.photoStager(photoStaging))).images;
+      } finally {
+        await removeDatabaseFiles(scratch).catch(() => undefined);
+      }
+      const placed = await this.placePhotos(photoStaging, photos);
+      const missingPhotos = await this.missingPhotoCount();
+      this.mark(job, 4, 'done', photos.length > 0 || missingPhotos > 0
+        ? `${photos.length} product photo files restored (${placed} new on this computer)${missingPhotos > 0 ? `; ${missingPhotos} referenced photo files are not available` : ''}.` : undefined);
     } catch (error) {
       this.mark(job, current, 'failed', (error as Error).message);
-      await this.log('restore', 'failure', `Restore failed while replacing data: ${(error as Error).message}. Putting the safety backup back.`, preflight.header.backupId);
-      const rolledBack = await this.putBackSafety(journal).then(() => true).catch(async (rollbackError: Error) => {
-        await this.log('restore', 'failure', `Putting the safety backup back failed: ${rollbackError.message}`);
+      await this.log('restore', 'failure', `Restore failed while replacing data: ${(error as Error).message}. Putting the previous data back.`, preflight.header.backupId);
+      // Nothing was replaced yet (the copy of the previous data failed): the live data is as it was.
+      const rolledBack = await (replaced ? this.putBackPrevious(journal) : this.resumeUnchanged()).then(() => true).catch(async (rollbackError: Error) => {
+        await this.log('restore', 'failure', `Putting the previous data back failed: ${rollbackError.message}`);
         return false;
       });
-      await this.cleanUpRestore(tools, target, preflight, true);
+      await this.cleanUpRestore(preflight, true);
+      if (photoStaging) await fs.rm(photoStaging, { recursive: true, force: true }).catch(() => undefined);
       if (rolledBack) return { state: 'failed-rolled-back', message: `The restore failed and your data was put back as it was before. ${(error as Error).message}`, maintenance: false };
       this.interrupted = journal;
-      return { state: 'failed-needs-recovery', message: `The restore failed and the safety backup could not be put back automatically. Data changes stay paused. Use "Recover" in Settings › Backup, or follow the recovery steps in the backup guide. Safety backup: ${journal.safetyBackupId}.`, maintenance: true };
+      this.options.database.resume();
+      return { state: 'failed-needs-recovery', message: `The restore failed and the previous data could not be put back automatically. Data changes stay paused. Use "Recover" in Settings › Backup, or follow the recovery steps in the backup guide. Safety backup: ${journal.safetyBackupId}.`, maintenance: true };
     }
 
-    // 6. Resume.
+    // 6. Resume. The previous file is no longer needed: the verified safety backup holds the same data.
+    if (photoStaging) await fs.rm(photoStaging, { recursive: true, force: true }).catch(() => undefined);
     this.mark(job, 5, 'running');
     await fs.rm(this.journalFile(), { force: true });
+    await removeDatabaseFiles(previousFile).catch(() => undefined);
     await this.log('restore', 'success', `Backup ${preflight.header.backupId} restored. Safety backup of the previous data: ${job.safetyBackupId}.`, preflight.header.backupId);
-    await this.cleanUpRestore(tools, target, preflight, false);
+    await this.cleanUpRestore(preflight, false);
     this.mark(job, 5, 'done');
     return { state: 'succeeded', message: 'Restore complete. Sign in again to continue.', maintenance: false };
   }
 
-  /** Validates the live database after it was replaced, ends its stored sessions, and reconnects the API. */
-  private async validateLive(tools: MysqlTools, target: MysqlTarget): Promise<void> {
-    const check = await checkDatabase(urlFor(target, target.database), EDITION_TO_DB[this.options.config.edition]);
+  /** Reopens the live database after its file was replaced and checks it (the gateway re-checks the edition too). */
+  private async validateLive(): Promise<void> {
+    const check = await checkDatabaseFileAsync(this.databaseFile(), EDITION_TO_DB[this.options.config.edition]);
     if (!check.ok) throw new Error(`The restored database failed its checks: ${check.problems.join(' ')}`);
-    await runSql(tools, target, target.database, "UPDATE sessions SET revokedAt = NOW(3), revokeReason = 'restore' WHERE revokedAt IS NULL;", this.paths.tempFile('.cnf'));
+    this.options.database.resume();
     await this.options.database.reset();
     if ((await this.options.database.status()) !== 'connected') throw new Error('The app could not reconnect to the restored database.');
   }
 
-  /** Puts the verified safety backup back into the live database (after a failed or interrupted restore). */
-  private async putBackSafety(journal: Journal): Promise<void> {
-    const tools = await this.requireTools();
-    const target = this.target();
-    const manifest = await this.store.manifest(journal.safetyBackupId);
-    if (!manifest) throw new Error('The safety backup record is missing.');
-    const key = this.requireKey();
-    const file = this.paths.backupFile(manifest.file);
-    await this.options.database.reset();
-    await dropAllTables(tools, target, target.database, this.paths.tempFile('.cnf'));
-    await loadDatabase(tools, target, target.database, this.paths.tempFile('.cnf'), (stdin) => decryptFile(file, key, stdin));
-    await this.validateLive(tools, target);
+  /**
+   * Puts the data that was there before a restore back (after a failed or interrupted restore): from the plain copy
+   * taken just before, if it is there and passes its checks, otherwise from the verified safety backup.
+   */
+  private async putBackPrevious(journal: Journal): Promise<void> {
+    const live = this.databaseFile();
+    await this.options.database.suspend();
+    try {
+      const previous = journal.previousFile && existsSync(journal.previousFile) ? await checkDatabaseFileAsync(journal.previousFile, EDITION_TO_DB[this.options.config.edition]) : null;
+      if (journal.previousFile && previous?.ok) {
+        await copyDatabaseInto(journal.previousFile, live);
+      } else {
+        const manifest = await this.store.manifest(journal.safetyBackupId);
+        if (!manifest) throw new Error('The safety backup record is missing.');
+        const key = this.requireKey();
+        const file = this.paths.backupFile(manifest.file);
+        const staging = join(this.paths.folder('staging'), `photos-safety-${randomBytes(4).toString('hex')}`);
+        const restored = join(this.paths.folder('staging'), `safety-${randomBytes(4).toString('hex')}.db`);
+        try {
+          const read = await this.decryptToFile(file, key, restored, this.photoStager(staging));
+          await this.prepareFile(restored, read.migrations);
+          await copyDatabaseInto(restored, live);
+          await this.placePhotos(staging, read.images);
+        } finally {
+          await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+          await removeDatabaseFiles(restored).catch(() => undefined);
+        }
+      }
+      await this.validateLive();
+    } catch (error) {
+      this.options.database.resume();
+      throw error;
+    }
     await fs.rm(this.journalFile(), { force: true });
+    if (journal.previousFile) await removeDatabaseFiles(journal.previousFile).catch(() => undefined);
     this.interrupted = null;
   }
 
-  /** After an interrupted restore: put the safety backup back and resume. */
+  /** A restore that stopped before the live data was touched: reconnect and carry on. */
+  private async resumeUnchanged(): Promise<void> {
+    this.options.database.resume();
+    await this.options.database.reset();
+    if ((await this.options.database.status()) !== 'connected') throw new Error('The app could not reconnect to the database.');
+  }
+
+  /** After an interrupted restore: put the previous data back and resume. */
   async recoverInterrupted(): Promise<void> {
     if (!this.interrupted) throw new AppError(409, 'NOTHING_TO_RECOVER', 'There is no interrupted restore to recover.');
     const journal = this.interrupted;
     await this.exclusive('restore', async () => {
-      await this.putBackSafety(journal);
+      await this.putBackPrevious(journal);
       this.maintenance = false;
-      await this.log('restore', 'success', `Recovered after an interrupted restore: safety backup ${journal.safetyBackupId} put back.`, journal.safetyBackupId);
+      await this.log('restore', 'success', `Recovered after an interrupted restore: the previous data was put back (safety backup ${journal.safetyBackupId}).`, journal.safetyBackupId);
     });
   }
 
-  private async cleanUpRestore(tools: MysqlTools, target: MysqlTarget, preflight: Preflight, failed: boolean): Promise<void> {
-    await dropScratch(tools, target, this.paths.tempFile('.cnf'));
+  private async cleanUpRestore(preflight: Preflight, failed: boolean): Promise<void> {
+    await removeDatabaseFiles(preflight.prepared).catch(() => undefined);
     // A backup that failed to restore is kept for diagnosis; a successful one's working copy is removed.
     if (failed) await fs.rename(preflight.staged, join(this.paths.folder('staging'), `failed-${basename(preflight.staged)}`)).catch(() => undefined);
     else await fs.rm(preflight.staged, { force: true });

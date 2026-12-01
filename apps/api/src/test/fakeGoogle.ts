@@ -33,7 +33,7 @@ export class FakeGoogle {
   /** Authorization codes: code → { challenge, redirectUri } (for the OAuth flow tests). */
   codes = new Map<string, { challenge: string; redirectUri: string; refreshToken: string }>();
   counters = { tokenRequests: 0, sessionsStarted: 0, chunkRequests: 0, chunkStarts: [] as number[] };
-  faults = { dropChunkNumber: 0, quota: false, corruptUpload: false, corruptDownload: false, omitSha256: false };
+  faults = { dropChunkNumber: 0, quota: false, corruptUpload: false, corruptDownload: false, omitSha256: false, unavailable: false, chunkDelayMs: 0 };
   account = { emailAddress: 'owner.test@example.com', displayName: 'Shop Owner' };
 
   constructor() {
@@ -137,6 +137,8 @@ export class FakeGoogle {
         this.revoke(form.get('token') ?? url.searchParams.get('token') ?? '');
         return this.send(response, 200, {});
       }
+      // Google's sign-in works but the Drive API itself is down (503 on every Drive call).
+      if (this.faults.unavailable) return this.send(response, 503, { error: { code: 503, message: 'Service Unavailable', errors: [{ reason: 'backendError' }] } });
       if (!this.authorised(request)) return this.send(response, 401, { error: { code: 401, message: 'Invalid Credentials', errors: [{ reason: 'authError' }] } });
 
       if (url.pathname === '/drive/v3/about') return this.send(response, 200, { user: this.account, storageQuota: { limit: '16106127360', usage: '1048576' } });
@@ -183,6 +185,7 @@ export class FakeGoogle {
           const part = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
           if (!part) return this.send(response, 400, { error: { code: 400, message: 'Bad Content-Range' } });
           this.counters.chunkStarts.push(Number(part[1]));
+          if (this.faults.chunkDelayMs) await new Promise((resolve) => setTimeout(resolve, this.faults.chunkDelayMs));
           if (this.faults.dropChunkNumber && this.counters.chunkRequests === this.faults.dropChunkNumber) {
             // The connection drops before Google stores this chunk.
             request.socket.destroy();

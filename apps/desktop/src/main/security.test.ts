@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { IpcMainInvokeEvent } from 'electron';
 import { AUTH_CHANNELS, registerAuthIpc } from './auth-ipc';
 import { LocalApiClient } from './api-client';
-import { PRODUCT_CHANNELS } from './product-ipc';
+import { PRODUCT_CHANNELS, PRODUCT_PHOTO_CHANNELS } from './product-ipc';
 import { INVENTORY_CHANNELS } from './inventory-ipc';
 import { BACKUP_CHANNELS } from './backup-ipc';
 import { CLOUD_CHANNELS } from './cloud-ipc';
@@ -45,13 +45,22 @@ describe('Electron window security (static)', () => {
     expect(preload).not.toMatch(/ipcRenderer\.(send|on|once|sendSync|postMessage)\b/);
     expect(preload).not.toMatch(/ipcRenderer[,\s]*\}?\s*\)?\s*;?\s*$/m);
     const channels = [...preload.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map((match) => match[1]);
-    expect(channels.sort()).toEqual(['runtime:get-status', ...AUTH_CHANNELS, ...PRODUCT_CHANNELS, ...INVENTORY_CHANNELS, ...BACKUP_CHANNELS, ...CLOUD_CHANNELS, ...BATCH_CHANNELS, ...SALES_CHANNELS, ...REPORT_CHANNELS, ...SETTINGS_CHANNELS].sort());
+    expect(channels.sort()).toEqual(['runtime:get-status', ...AUTH_CHANNELS, ...PRODUCT_CHANNELS, ...PRODUCT_PHOTO_CHANNELS, ...INVENTORY_CHANNELS, ...BACKUP_CHANNELS, ...CLOUD_CHANNELS, ...BATCH_CHANNELS, ...SALES_CHANNELS, ...REPORT_CHANNELS, ...SETTINGS_CHANNELS].sort());
   });
 
   it('never stores tokens in browser storage', () => {
     for (const file of ['index.ts', 'auth-ipc.ts', 'product-ipc.ts', 'inventory-ipc.ts', 'batch-ipc.ts', 'sales-ipc.ts', 'reports-ipc.ts', 'backup-ipc.ts', 'backup-key.ts', 'cloud-ipc.ts', 'google-oauth.ts', 'api-client.ts', '../preload/index.ts']) {
       expect(source(file)).not.toMatch(/\b(localStorage|sessionStorage|indexedDB)\s*[.[]/);
     }
+  });
+
+  it('serves product photos only through pos-image:, only photo names, and only in the Supermarket edition', () => {
+    expect(main).toMatch(/registerSchemesAsPrivileged\(\[\{ scheme: 'pos-image'/);
+    expect(main).toMatch(/imagePath\(imageFolder\(\), /);
+    expect(main).toMatch(/edition === 'supermarket' \? \{ choose: choosePhoto/);
+    const html = readFileSync(join(__dirname, '../renderer/index.html'), 'utf8');
+    // Not 'self': the page is loaded from file://, where 'self' would let it show any picture on the computer.
+    expect(/img-src ([^;]+)/.exec(html)?.[1]).toBe('data: pos-image:');
   });
 
   it('does not let the page call the API directly', () => {

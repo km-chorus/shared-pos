@@ -49,7 +49,7 @@ describe('API product to screen product', () => {
     costPrice: '60.00', sellingPrice: '85.00', wholesalePrice: null, minimumSellingPrice: '80.00', taxSetting: 'not-configured', unit: 'Bottle',
     reorderLevel: 10, minimumStockLevel: 0, trackBatches: true, trackExpiry: true, status: 'inactive', packaging: { amount: '1', unit: 'L' },
     genericName: null, dosageForm: null, dosageStrength: null, packSize: null, unitsPerPack: null, prescriptionClass: null,
-    productType: 'Herbicide', activeIngredient: 'Glyphosate', concentration: '480 g/L', formulation: 'SL', nutrientGrade: null, application: null,
+    productType: 'Herbicide', activeIngredient: 'Glyphosate', concentration: '480 g/L', formulation: 'SL', nutrientGrade: null, application: null, image: null,
     createdAt: '2026-11-18T10:00:00.000Z', updatedAt: '2026-11-18T11:00:00.000Z',
   };
 

@@ -142,3 +142,27 @@
   .pos-complete { grid-template-columns: 360px minmax(0, 1fr); }
   .pos-head .page-sub { display: none; }
 }
+
+/* ---------- Photo catalogue (Supermarket edition) ---------- */
+.pos-catalogue-head { flex: none; padding: 10px 16px 0; color: var(--muted); font-size: var(--fs-small); }
+.pos-catalogue { display: grid; flex: 1; min-height: 0; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); align-content: start; gap: 12px; margin: 0; padding: 10px 16px 16px; overflow-y: auto; list-style: none; }
+.pos-tile { position: relative; display: flex; width: 100%; height: 100%; flex-direction: column; gap: 6px; padding: 8px 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-card); color: var(--text); background: var(--surface); font: inherit; text-align: left; cursor: pointer; transition: border-color 120ms ease, box-shadow 120ms ease; }
+.pos-tile:hover:not(:disabled) { border-color: var(--accent-border); box-shadow: 0 4px 12px rgb(20 26 36 / 7%); }
+.pos-tile:active:not(:disabled) { border-color: var(--accent); }
+.pos-tile:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+.pos-tile:disabled { cursor: not-allowed; }
+.pos-tile.is-blocked .pos-tile-photo, .pos-tile.is-blocked .pos-tile-name, .pos-tile.is-blocked .pos-tile-price { opacity: 0.5; }
+.pos-tile-photo { position: relative; display: block; aspect-ratio: 1 / 1; padding: 6px; border-radius: 8px; background: #ffffff; }
+.pos-tile-photo .product-photo.is-placeholder { border-radius: 6px; }
+.pos-tile-count { position: absolute; top: 4px; right: 4px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; color: #ffffff; background: var(--accent); font-size: 12px; font-weight: 700; line-height: 24px; text-align: center; }
+.pos-tile-name { display: -webkit-box; overflow: hidden; min-height: 36px; padding: 0 2px; font-size: 13px; font-weight: 500; line-height: 18px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.pos-tile-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-top: auto; padding: 0 2px; }
+.pos-tile-price { font-size: 15px; font-weight: 700; }
+.pos-tile-stock { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.pos-tile-stock.is-warning { color: var(--warning-ink); }
+.pos-tile-stock.is-danger { color: var(--negative); }
+.pos-tile.is-skeleton { cursor: default; }
+.pos-tile.is-skeleton .pos-tile-photo { width: 100%; height: auto; }
+.pos-tile-line { width: 70%; }
+.pos-line-photo { display: block; width: 44px; height: 44px; flex: none; overflow: hidden; padding: 3px; border: 1px solid var(--rule); border-radius: 8px; background: #ffffff; }
+.pos-line-photo .product-photo.is-placeholder { border-radius: 5px; font-size: 13px; }

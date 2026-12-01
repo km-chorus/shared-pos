@@ -4,14 +4,14 @@ import request from 'supertest';
 import { createDatabaseClient } from '@pos/database';
 import { createApp } from './app.js';
 import { createDatabaseGateway } from './database/database.js';
-import { clientHeaders, memoryLogger, testConfig } from './test/helpers.js';
+import { clientHeaders, memoryLogger, testConfig, isTestDatabaseUrl } from './test/helpers.js';
 
 /**
  * Point-of-sale checkout and sales history against real MySQL databases. Runs when TEST_DATABASE_URL and
  * TEST_AGRO_DATABASE_URL point at migrated throwaway databases whose names contain "test".
  */
 const urls = { drug: process.env.TEST_DATABASE_URL?.trim() ?? '', agro: process.env.TEST_AGRO_DATABASE_URL?.trim() ?? '' };
-const usable = (url: string) => url.startsWith('mysql://') && /test/i.test(decodeURIComponent(new URL(url).pathname));
+const usable = (url: string) => isTestDatabaseUrl(url);
 
 const NOW = new Date('2026-11-18T12:00:00.000Z');
 const TODAY = '2026-11-18';

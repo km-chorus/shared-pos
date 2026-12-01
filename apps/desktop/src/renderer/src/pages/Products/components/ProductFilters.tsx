@@ -3,10 +3,15 @@ import type { ProductQuery } from '../utils/productQuery.js';
 import { edition } from '../../../edition/edition.js';
 import { AGRO_PRODUCT_TYPES, PRESCRIPTION_CLASSES } from '../../../inventory/types.js';
 
-/** The second filter: product type in the Agro-Chemicals edition, classification in the Drug Store. */
-const TYPE_FILTER = edition.features.agroFields
+/**
+ * The second filter: product type in the Agro-Chemicals edition, classification in the Drug Store, none in
+ * the Supermarket edition (its category filter comes with categories).
+ */
+export const TYPE_FILTER = edition.features.agroFields
   ? { label: 'Product type', all: 'All types', options: AGRO_PRODUCT_TYPES.map((type) => ({ value: type, label: type })) }
-  : { label: 'Classification', all: 'All classifications', options: Object.entries(PRESCRIPTION_CLASSES).filter(([value]) => value !== 'not-applicable').map(([value, label]) => ({ value, label })) };
+  : edition.features.medicineFields
+    ? { label: 'Classification', all: 'All classifications', options: Object.entries(PRESCRIPTION_CLASSES).filter(([value]) => value !== 'not-applicable').map(([value, label]) => ({ value, label })) }
+    : null;
 
 export type ProductTab = 'all' | 'reorder' | 'expiring' | 'inactive';
 
@@ -59,6 +64,7 @@ export function ProductFilters({ query, counts, onChange }: ProductFiltersProps)
         ))}
       </div>
 
+      {TYPE_FILTER && (
       <label className="filter-type">
         <span className="visually-hidden">{TYPE_FILTER.label}</span>
         <select className="input select" value={query.type} onChange={(event) => onChange({ type: event.target.value, page: 1 })}>
@@ -66,6 +72,7 @@ export function ProductFilters({ query, counts, onChange }: ProductFiltersProps)
           {TYPE_FILTER.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>
+      )}
 
       <label className="filter-search">
         <Search size={15} aria-hidden="true" />
