@@ -37,6 +37,56 @@ function sqliteModule(): typeof import('node:sqlite') {
 
 export type Database = DatabaseSyncType;
 
+/** The built-in SQLite this app relies on is missing or does not work as expected. */
+export class SqliteRuntimeError extends Error {}
+
+/** Negative when `version` ('3.46.0') is older than `minimum` ([3, 37, 0]), 0 when equal, positive when newer. */
+export function compareVersions(version: string, minimum: number[]): number {
+  const parts = version.split('.').map((part) => Number.parseInt(part, 10) || 0);
+  for (let index = 0; index < minimum.length; index += 1) {
+    const difference = (parts[index] ?? 0) - minimum[index]!;
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+/** The oldest SQLite with everything used here (VACUUM INTO, UPSERT, the online backup API used through Node). */
+const MINIMUM_SQLITE = [3, 37, 0];
+
+/**
+ * Checked once at start-up, before anything touches the shop's database: Node's built-in SQLite (in Electron's
+ * Node) is there, has the functions this app uses, opens a database, runs SQL, enforces foreign keys, and is recent
+ * enough. Electron is pinned, but node:sqlite is still marked experimental upstream, so an Electron upgrade that
+ * changed it must stop the app with a clear message, not fail later in the middle of a backup. Returns the version.
+ */
+export function verifySqliteRuntime(): string {
+  let module: typeof import('node:sqlite');
+  try {
+    module = sqliteModule();
+  } catch (error) {
+    throw new SqliteRuntimeError(`The built-in SQLite is not available (${error instanceof Error ? error.message : 'unknown'}).`);
+  }
+  if (typeof module.DatabaseSync !== 'function' || typeof module.backup !== 'function') throw new SqliteRuntimeError('The built-in SQLite lacks functions this app needs (DatabaseSync, backup).');
+  try {
+    const db = new module.DatabaseSync(':memory:', { enableForeignKeyConstraints: true });
+    try {
+      const version = String((db.prepare('SELECT sqlite_version() AS v').get() as { v: string }).v);
+      if (compareVersions(version, MINIMUM_SQLITE) < 0) throw new SqliteRuntimeError(`The built-in SQLite ${version} is older than ${MINIMUM_SQLITE.join('.')}.`);
+      db.exec('CREATE TABLE parent (id INTEGER PRIMARY KEY); CREATE TABLE child (id INTEGER PRIMARY KEY, parentId INTEGER NOT NULL REFERENCES parent(id))');
+      db.exec('INSERT INTO parent (id) VALUES (1) ON CONFLICT(id) DO NOTHING');
+      let enforced = false;
+      try { db.exec('INSERT INTO child (parentId) VALUES (99)'); } catch { enforced = true; }
+      if (!enforced) throw new SqliteRuntimeError('The built-in SQLite does not enforce foreign keys.');
+      return version;
+    } finally {
+      db.close();
+    }
+  } catch (error) {
+    if (error instanceof SqliteRuntimeError) throw error;
+    throw new SqliteRuntimeError(`The built-in SQLite does not work (${error instanceof Error ? error.message : 'unknown'}).`);
+  }
+}
+
 /** How long to wait for another connection (the running service) to finish a write, in milliseconds. */
 const BUSY_TIMEOUT_MS = 15_000;
 
@@ -85,14 +135,67 @@ export function snapshotDatabase(source: string, target: string): void {
  * (the service, a test) see either all the old data or all the new, never a mixture, and a copy that fails part-way
  * (or a power cut) leaves the destination exactly as it was. No file is renamed or deleted.
  */
-export async function copyDatabaseInto(source: string, destination: string): Promise<void> {
-  const db = openDatabase(source, { readOnly: true });
-  try {
-    await sqliteModule().backup(db, destination);
-  } finally {
-    db.close();
+export async function copyDatabaseInto(source: string, destination: string, options: { stallMs?: number } = {}): Promise<void> {
+  const stallMs = options.stallMs ?? 2 * 60_000;
+  // While another program holds the destination locked, SQLite refuses the copy at once (before copying anything,
+  // with the misleading message "not an error"); the destination is untouched. Try again until it is free, for as
+  // long as a stalled copy is allowed.
+  const giveUpAt = Date.now() + stallMs;
+  for (let attempt = 1; ; attempt += 1) {
+    const outcome = await copyOnce(source, destination, stallMs);
+    if (outcome === 'copied') return;
+    if (Date.now() > giveUpAt) throw new CopyStalledError(`The database stayed locked by another program for ${Math.round(stallMs / 1000)} s, so the data could not be copied; the database was left as it was.`);
+    await new Promise((resolve) => setTimeout(resolve, Math.min(1000, 100 * attempt)));
   }
 }
+
+/** One attempt: 'copied', or 'busy' when SQLite refused to start because the destination was locked. */
+async function copyOnce(source: string, destination: string, stallMs: number): Promise<'copied' | 'busy'> {
+  const db = openDatabase(source, { readOnly: true });
+  let lastProgress = Date.now();
+  let cancelled = false;
+  let stuckForGood = false;
+  let steps = 0;
+  // A copy that stops making progress (another program holding the file, a failing disk) is cancelled at its next
+  // step: SQLite then rolls the destination back, so it holds exactly what it held before.
+  const watchdog = setInterval(() => { if (Date.now() - lastProgress > stallMs) cancelled = true; }, Math.min(1000, stallMs / 4));
+  try {
+    const copying = sqliteModule().backup(db, destination, {
+      rate: 256,
+      progress: () => {
+        if (cancelled) throw new CopyStalledError(`Copying the data stopped making progress for ${Math.round(stallMs / 1000)} s and was cancelled; the database was left as it was.`);
+        steps += 1;
+        lastProgress = Date.now();
+      },
+    }).catch((error: unknown) => {
+      // Refused before the first step because the destination is locked: nothing was written; try again later.
+      if (steps === 0 && !(error instanceof CopyStalledError) && /not an error|busy|locked/i.test(error instanceof Error ? error.message : '')) return 'busy' as const;
+      throw error;
+    });
+    // If even cancelling does not end it (no further step happens), say so: the outcome is then unknown.
+    let settled = false;
+    const stuck = new Promise<never>((_, reject) => {
+      const check = setInterval(() => {
+        if (settled) { clearInterval(check); return; }
+        if (cancelled && Date.now() - lastProgress > stallMs * 2) { clearInterval(check); stuckForGood = true; reject(new CopyStuckError('Copying the data stopped and could not be cancelled.')); }
+      }, Math.min(1000, stallMs / 4));
+    });
+    try {
+      return (await Promise.race([copying, stuck])) === 'busy' ? 'busy' : 'copied';
+    } finally {
+      settled = true;
+    }
+  } finally {
+    clearInterval(watchdog);
+    // A copy that never ended still uses the source connection: it is left open rather than pulled from under it.
+    if (!stuckForGood) db.close();
+  }
+}
+
+/** A copy cancelled because it stopped making progress: the destination is unchanged. */
+export class CopyStalledError extends Error {}
+/** A copy that stopped and did not end when cancelled: the destination's state is not known for certain. */
+export class CopyStuckError extends Error {}
 
 /** Problems SQLite's own checks find in a file: page structure and indexes (integrity_check) and foreign keys. */
 export function integrityProblems(db: Database): string[] {

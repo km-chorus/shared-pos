@@ -28,6 +28,22 @@ describe('the installed app\'s database', () => {
     expect(legacyMysqlRecords(data, 'supermarket')).toBeNull();
   });
 
+  it('refuses a data folder on a network share, and never blocks a shop when the drive type is unknown', async () => {
+    const { onNetworkDrive, windowsDriveType } = await import('./local-database.js');
+    // Folder redirection to a server: a UNC path.
+    expect(await onNetworkDrive('\\\\fileserver\\profiles\\owner\\AppData\\Roaming\\MartStock\\database\\supermarket.db', async () => 'Fixed')).toBe(true);
+    // A mapped network drive.
+    expect(await onNetworkDrive('Z:\\AppData\\MartStock\\database\\supermarket.db', async () => 'Network')).toBe(true);
+    // This computer's own disk, a USB disk, or a drive Windows could not describe.
+    expect(await onNetworkDrive('C:\\Users\\Owner\\AppData\\Roaming\\MartStock\\database\\supermarket.db', async () => 'Fixed')).toBe(false);
+    expect(await onNetworkDrive('E:\\data\\supermarket.db', async () => 'Removable')).toBe(false);
+    expect(await onNetworkDrive('C:\\x.db', async () => null)).toBe(false);
+    // The real probe, on this computer's system drive.
+    if (process.platform === 'win32') expect(await windowsDriveType('C:\\')).toBe('Fixed');
+    const main = readFileSync(join(__dirname, 'index.ts'), 'utf8');
+    expect(main).toMatch(/if \(await onNetworkDrive\(file\)\) \{/);
+  }, 20_000);
+
   it('ships no database server: the installer carries the API, its Prisma engine and the migrations only', () => {
     const config = readFileSync(join(desktop, 'electron-builder.config.cjs'), 'utf8');
     expect(config).not.toMatch(/build\/mysql/);

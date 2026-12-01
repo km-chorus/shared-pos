@@ -5,6 +5,9 @@ import { loadConfig } from './config/environment.js';
 import { createDatabaseGateway } from './database/database.js';
 import { createLogger } from './logging/logger.js';
 import { MigrationError, migrateToLatest } from './database/migrate.js';
+import { databaseStorage } from './database/disk-space.js';
+import { SqliteRuntimeError, verifySqliteRuntime } from './database/sqlite-file.js';
+import { sqliteFilePath } from '@pos/database';
 import { keyIdOf } from './modules/backup/backup.crypto.js';
 import type { BackupService } from './modules/backup/backup.service.js';
 import type { CloudBackupService } from './modules/backup/cloud/cloud.service.js';
@@ -16,11 +19,12 @@ export const BIND_ADDRESS = '127.0.0.1';
 const DEFAULT_MIGRATIONS_DIR = fileURLToPath(new URL('../../../packages/database/prisma/migrations', import.meta.url));
 
 /**
- * Exit codes the desktop app acts on: 3 = a database update failed (it puts back its copy of the database),
- * 4 = the database is newer than this app.
+ * Exit codes the desktop app acts on: 3 = a database update failed (undone; the records are as they were),
+ * 4 = the database is newer than this app, 5 = the app's built-in SQLite is missing or broken (reinstall).
  */
 export const EXIT_MIGRATION_FAILED = 3;
 export const EXIT_DATABASE_NEWER = 4;
+export const EXIT_SQLITE_BROKEN = 5;
 
 /**
  * Starts the local API. A database that is missing or down does not stop the API: health reports it,
@@ -42,6 +46,9 @@ export async function startServer(environment: NodeJS.ProcessEnv = process.env):
   // Google Drive uploads a previous run left part-way are set to resume; records of vanished files are marked.
   await app.services.cloud.recover().catch((error: Error) => logger.error({ err: error.message }, 'Google Drive upload queue could not be recovered'));
 
+  // The built-in SQLite must work before anything touches the shop's database (a failure stops start-up, code 5).
+  if (config.DATABASE_URL) logger.info({ sqlite: verifySqliteRuntime() }, 'Built-in SQLite checked');
+
   // The packaged app updates its own database before anything else touches it. A failure stops start-up.
   if (config.AUTO_MIGRATE && config.DATABASE_URL) {
     await migrateToLatest({ databaseUrl: config.DATABASE_URL, migrationsDir: config.MIGRATIONS_DIR ?? DEFAULT_MIGRATIONS_DIR, logger });
@@ -49,6 +56,10 @@ export async function startServer(environment: NodeJS.ProcessEnv = process.env):
 
   const databaseState = await database.status();
   logger.info({ database: databaseState }, 'Database check');
+  if (config.DATABASE_URL) {
+    const storage = await databaseStorage(sqliteFilePath(config.DATABASE_URL));
+    if (storage.level === 'low' || storage.level === 'critical') logger.warn({ freeMb: storage.freeMb, level: storage.level }, 'Little free disk space where the records are kept');
+  }
   if (databaseState === 'connected') {
     // Session tokens live only in the previous run's memory; end any sessions it left open.
     const revoked = await app.services.auth.revokeAll('restart').catch(() => 0);
@@ -117,8 +128,8 @@ if (entryPath && import.meta.url === pathToFileURL(entryPath).href) {
     })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : 'Unknown start-up error';
-      const code = error instanceof MigrationError
-        ? (error.code === 'DATABASE_NEWER' ? EXIT_DATABASE_NEWER : EXIT_MIGRATION_FAILED)
+      const code = error instanceof SqliteRuntimeError ? EXIT_SQLITE_BROKEN
+        : error instanceof MigrationError ? (error.code === 'DATABASE_NEWER' ? EXIT_DATABASE_NEWER : EXIT_MIGRATION_FAILED)
         : 1;
       // Exit for certain: open handles (the backup folder watcher, the logger) would otherwise keep a failed
       // API alive, and the desktop app waits for this exit code to roll back or explain what happened.

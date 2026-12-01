@@ -14,6 +14,13 @@ const cloud = (overrides: Partial<CloudStatusDto> = {}): CloudStatusDto => ({
 });
 
 describe('sidebar connection status', () => {
+  it('warns first when the disk holding the records is nearly full (sales may soon fail to save)', () => {
+    expect(describeConnection({ ...service('connected'), storage: { level: 'critical', freeMb: 150 } })).toEqual({ tone: 'negative', title: 'Disk almost full', detail: '150 MB free · sales may not save · call support' });
+    expect(describeConnection({ ...service('connected'), storage: { level: 'low', freeMb: 800 } })).toEqual({ tone: 'neutral', title: 'Disk space low', detail: '800 MB free · free some space soon' });
+    expect(describeConnection({ ...service('connected'), storage: { level: 'ok', freeMb: 9000 } }).title).toBe('Internet connected');
+    expect(describeConnection({ ...service('connected'), storage: null }).title).toBe('Internet connected');
+  });
+
   it('says the internet is connected only when the local service\'s monitor found it', () => {
     expect(describeConnection(service('connected'))).toEqual({ tone: 'positive', title: 'Internet connected', detail: 'Records saved on this computer' });
   });

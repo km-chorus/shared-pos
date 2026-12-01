@@ -25,6 +25,9 @@ export function describeConnection(service: RuntimeStatus | null | 'checking'): 
   if (!service || service.api === 'offline') return { tone: 'negative', title: 'Reconnecting…', detail: 'Please wait' };
   switch (service.database) {
     case 'connected':
+      // A nearly full disk comes first: saving sales may soon fail.
+      if (service.storage?.level === 'critical') return { tone: 'negative', title: 'Disk almost full', detail: `${service.storage.freeMb ?? 0} MB free · sales may not save · call support` };
+      if (service.storage?.level === 'low') return { tone: 'neutral', title: 'Disk space low', detail: `${service.storage.freeMb ?? 0} MB free · free some space soon` };
       return describeInternet(service.internet);
     case 'edition-mismatch':
       return { tone: 'negative', title: 'Wrong database', detail: 'Call your support person' };

@@ -1,6 +1,7 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import type { Logger } from 'pino';
 import type { ApiFailure } from '@pos/shared-types';
+import { isDiskFull } from '../database/disk-space.js';
 import { AppError } from './errors.js';
 
 function failure(code: string, message: string, requestId: unknown, errors?: ApiFailure['errors']): ApiFailure {
@@ -41,6 +42,13 @@ export function createErrorHandler(logger: Logger): ErrorRequestHandler {
       return;
     }
 
+    // The computer's disk is full: SQLite refused to save, and rolled the whole operation back.
+    if (isDiskFull(error)) {
+      logger.error({ requestId: request.id }, 'Disk full: the database could not save');
+      response.status(507).json(failure('DISK_FULL', 'This computer\'s disk is full, so this could not be saved (nothing was half-saved). Free some space, or call your support person, then try again.', request.id));
+      return;
+    }
+
     const code = prismaCode(error);
     if (code === 'P2002') {
       response.status(409).json(failure('CONFLICT', 'This record conflicts with one that already exists.', request.id));
@@ -48,7 +56,7 @@ export function createErrorHandler(logger: Logger): ErrorRequestHandler {
     }
     if (code === 'P1001' || code === 'P1002' || code === 'P1017') {
       logger.error({ requestId: request.id, prismaCode: code }, 'Database connection lost');
-      response.status(503).json(failure('DATABASE_UNAVAILABLE', 'The database is not available. Check that MySQL is running, then try again.', request.id));
+      response.status(503).json(failure('DATABASE_UNAVAILABLE', 'The shop records could not be opened. Close any other copy of the app, then try again.', request.id));
       return;
     }
 

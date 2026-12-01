@@ -8,7 +8,7 @@ import type { BackupStatusDto, BackupSummaryDto, BusinessEdition, RestoreJobDto,
 import type { DatabaseGateway } from '../../database/database.js';
 import { EDITION_LABEL, EDITION_TO_DB } from '../../database/edition-guard.js';
 import {
-  applyMigrationsToFileAsync, checkDatabaseFileAsync, copyDatabaseInto, integrityReportAsync, removeDatabaseFiles, shippedMigrations, SQLITE_HEADER, withDatabase, type Migration,
+  applyMigrationsToFileAsync, checkDatabaseFileAsync, copyDatabaseInto, CopyStuckError, integrityReportAsync, removeDatabaseFiles, shippedMigrations, SQLITE_HEADER, withDatabase, type Migration,
 } from '../../database/sqlite-file.js';
 import { AppError } from '../../http/errors.js';
 import {
@@ -43,6 +43,28 @@ export interface BackupServiceOptions {
   now?: () => Date;
   /** Tests only: allow a "USB" folder on the same drive as the backups. */
   allowUsbOnSameDrive?: boolean;
+  /** Time limits for the restore's steps (tests use short ones). */
+  restoreLimits?: Partial<RestoreLimits>;
+}
+
+/**
+ * How long each restore step may take before it is stopped. Generous (a large shop's database takes minutes, not
+ * hours); they exist so a step that hangs ends the restore cleanly, with the data as it was, instead of leaving
+ * the app in maintenance for good. The copy into the live database is limited by progress instead: it is
+ * cancelled when it makes none for `copyStallMs` (cancelling leaves the live database unchanged).
+ */
+export interface RestoreLimits { safetyBackupMs: number; checkMs: number; copyStallMs: number; reconnectMs: number; photosMs: number }
+const DEFAULT_RESTORE_LIMITS: RestoreLimits = { safetyBackupMs: 20 * 60_000, checkMs: 15 * 60_000, copyStallMs: 2 * 60_000, reconnectMs: 2 * 60_000, photosMs: 15 * 60_000 };
+
+/** `work`, or an error naming the step if it takes longer than `ms`. The work itself is not interrupted. */
+async function limit<T>(work: Promise<T>, ms: number, step: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${step} took longer than ${Math.round(ms / 1000)} s and was stopped.`)), ms); });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const MARKER = '.medstock-agrostock-backup.json';
@@ -100,8 +122,10 @@ export class BackupService {
   private activeWrites = 0;
   private timer: NodeJS.Timeout | null = null;
   private readonly now: () => Date;
+  private readonly limits: RestoreLimits;
 
   constructor(private readonly options: BackupServiceOptions) {
+    this.limits = { ...DEFAULT_RESTORE_LIMITS, ...options.restoreLimits };
     this.paths = new BackupPaths(options.config.BACKUP_ROOT ?? defaultBackupRoot(), options.config.edition);
     this.store = new BackupStore(this.paths);
     this.now = options.now ?? (() => new Date());
@@ -901,7 +925,7 @@ export class BackupService {
       // 2. Safety backup of what is there now, verified before anything else happens.
       current = 1;
       this.mark(job, 1, 'running');
-      const safety = await this.makeBackup('pre-restore', 'pre-restore', null);
+      const safety = await limit(this.makeBackup('pre-restore', 'pre-restore', null), this.limits.safetyBackupMs, 'The safety backup');
       job.safetyBackupId = safety.id;
       this.mark(job, 1, 'done', `Safety backup ${safety.id} made and verified.`);
 
@@ -909,7 +933,7 @@ export class BackupService {
       //    (nothing may have changed it since), then its sessions ended and this device's identity given to it.
       current = 2;
       this.mark(job, 2, 'running');
-      const check = await checkDatabaseFileAsync(preflight.prepared, EDITION_TO_DB[this.options.config.edition]);
+      const check = await limit(checkDatabaseFileAsync(preflight.prepared, EDITION_TO_DB[this.options.config.edition]), this.limits.checkMs, 'Checking the backup\'s data');
       if (!check.ok) throw new Error(`The backup's data did not pass its checks: ${check.problems.join(' ')}`);
       this.finishPreparedFile(preflight.prepared);
       this.mark(job, 2, 'done', `${check.tables} tables, ${check.products} products, ${check.sales} sales, ${check.movements} stock movements.`);
@@ -930,23 +954,23 @@ export class BackupService {
       current = 3;
       this.mark(job, 3, 'running');
       const prisma = await this.options.database.client();
-      await prisma.$executeRaw`VACUUM INTO ${previousFile}`;
+      await limit(prisma.$executeRaw`VACUUM INTO ${previousFile}`, this.limits.safetyBackupMs, 'Copying the current data');
       await writeJsonAtomic(this.journalFile(), journal);
       // The service's connection is closed while the data is replaced, and requests are answered "unavailable".
-      await this.options.database.suspend();
+      await limit(this.options.database.suspend(), this.limits.reconnectMs, 'Closing the database');
       replaced = true;
-      await copyDatabaseInto(preflight.prepared, live);
+      await this.copyInto(preflight.prepared, live);
       this.mark(job, 3, 'done');
 
       // 5. Check the restored database, reconnect; then put its photos in place.
       current = 4;
       this.mark(job, 4, 'running');
-      await this.validateLive();
+      await limit(this.validateLive(), this.limits.checkMs + this.limits.reconnectMs, 'Checking the restored data');
       photoStaging = join(this.paths.folder('staging'), `photos-${job.id}`);
       const scratch = this.paths.tempFile('.db');
       let photos: BackupImageEntry[] = [];
       try {
-        photos = (await this.decryptToFile(preflight.staged, preflight.key, scratch, this.photoStager(photoStaging))).images;
+        photos = (await limit(this.decryptToFile(preflight.staged, preflight.key, scratch, this.photoStager(photoStaging)), this.limits.photosMs, 'Restoring the product photos')).images;
       } finally {
         await removeDatabaseFiles(scratch).catch(() => undefined);
       }
@@ -957,8 +981,10 @@ export class BackupService {
     } catch (error) {
       this.mark(job, current, 'failed', (error as Error).message);
       await this.log('restore', 'failure', `Restore failed while replacing data: ${(error as Error).message}. Putting the previous data back.`, preflight.header.backupId);
-      // Nothing was replaced yet (the copy of the previous data failed): the live data is as it was.
-      const rolledBack = await (replaced ? this.putBackPrevious(journal) : this.resumeUnchanged()).then(() => true).catch(async (rollbackError: Error) => {
+      // Nothing was replaced yet (the copy of the previous data failed): the live data is as it was. A copy that
+      // could not even be cancelled is left alone: putting data back while it might still be writing could mix the two.
+      const rollback = error instanceof CopyStuckError ? Promise.reject(error) : replaced ? this.putBackPrevious(journal) : this.resumeUnchanged();
+      const rolledBack = await rollback.then(() => true).catch(async (rollbackError: Error) => {
         await this.log('restore', 'failure', `Putting the previous data back failed: ${rollbackError.message}`);
         return false;
       });
@@ -981,6 +1007,11 @@ export class BackupService {
     return { state: 'succeeded', message: 'Restore complete. Sign in again to continue.', maintenance: false };
   }
 
+  /** Copies a checked database into the live one (SQLite's online backup), cancelled if it stops making progress. */
+  private copyInto(source: string, destination: string): Promise<void> {
+    return copyDatabaseInto(source, destination, { stallMs: this.limits.copyStallMs });
+  }
+
   /** Reopens the live database after its file was replaced and checks it (the gateway re-checks the edition too). */
   private async validateLive(): Promise<void> {
     const check = await checkDatabaseFileAsync(this.databaseFile(), EDITION_TO_DB[this.options.config.edition]);
@@ -1000,7 +1031,7 @@ export class BackupService {
     try {
       const previous = journal.previousFile && existsSync(journal.previousFile) ? await checkDatabaseFileAsync(journal.previousFile, EDITION_TO_DB[this.options.config.edition]) : null;
       if (journal.previousFile && previous?.ok) {
-        await copyDatabaseInto(journal.previousFile, live);
+        await this.copyInto(journal.previousFile, live);
       } else {
         const manifest = await this.store.manifest(journal.safetyBackupId);
         if (!manifest) throw new Error('The safety backup record is missing.');
@@ -1011,7 +1042,7 @@ export class BackupService {
         try {
           const read = await this.decryptToFile(file, key, restored, this.photoStager(staging));
           await this.prepareFile(restored, read.migrations);
-          await copyDatabaseInto(restored, live);
+          await this.copyInto(restored, live);
           await this.placePhotos(staging, read.images);
         } finally {
           await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);

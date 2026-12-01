@@ -63,13 +63,34 @@ The installer no longer ships MySQL. SQLite is in the public domain; it comes in
 | The app is opened twice | The open window comes to the front. |
 | The computer loses power or the app is forced closed in the middle of a sale | Nothing is half-recorded: at the next start the unfinished sale is simply not there, and the stock is as it was. Completed sales are all kept. |
 | The app is closed | Shuts down the local service, which closes the database cleanly. |
+| The disk is nearly full | The sidebar shows *Disk space low* (under 1 GB) or *Disk almost full* (under 200 MB). A sale that cannot be saved because the disk is full is refused with a plain message; nothing is half-saved. |
+| The app's built-in SQLite is missing or broken (a damaged installation) | Refuses to open (*"Please reinstall …"*). The records are not opened. |
+| AppData is on a network drive (folder redirection, a mapped drive) | Refuses to open (*"Your records cannot be kept on a network drive"*). Nothing is changed. |
 | Uninstall | Removes the program only. The shop's records and backups stay in `%APPDATA%`. |
 
 Shop settings (business details, receipt layout, sales and inventory preferences) are kept in the database, so they're included in every backup and survive a reinstall or a move to a new computer.
 
 **Testing a build:** start it from a folder **outside** this repository (for example a copy in %TEMP%), or install it. From inside the repository Node finds the project's own `node_modules`, which hid a missing Prisma client in every installer until 2026-11-28.
 
-## 4. Support
+## 4. Before giving an installer to a shop
+
+**Test on a clean Windows computer** (not yet done for 0.2.0). Use a computer, or a Windows Sandbox / virtual
+machine, that has never had Node.js, the repository or a POS app:
+1. Run the installer; check the Welcome and Finish pages and that the app opens by itself.
+2. Create the owner, add two products (one with a photo in MartStock), receive stock, sell for cash and MoMo,
+   print a receipt, look at Sales History and the reports.
+3. Set a recovery password, make a backup, restore it, and check the data and photos.
+4. Close and reopen the app; restart the computer and reopen it.
+5. Check `%APPDATA%\<app>\logs\app.log` for errors.
+
+Windows Sandbox (Windows 10/11 Pro) is the quickest clean computer: *Turn Windows features on or off → Windows
+Sandbox* (administrator, one restart), then copy the installer in.
+
+**Code signing** (not yet done): without a certificate, SmartScreen warns about an "unknown publisher". Buy an
+OV or EV code-signing certificate in the publisher's name (Chorvex POS), then set `CSC_LINK` (the .pfx file) and
+`CSC_KEY_PASSWORD` on the build computer before packaging; electron-builder signs the installer and the app.
+
+## 5. Support
 
 Everything you need is in the app's data folder: **`%APPDATA%\MedStock`** (Drug Store), **`%APPDATA%\AgroStock`** (Agro-Chemicals) or **`%APPDATA%\MartStock`** (Supermarket).
 

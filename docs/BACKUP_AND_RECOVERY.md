@@ -211,6 +211,15 @@ Default: 30 daily, 12 monthly (adjustable in Settings: 7–365 daily, 0–120 mo
 Only files that pass the GCM tamper check with the owner's key are ever decrypted, and a decrypted database is
 used only after it has passed every check, in a file of its own. Each step and its timing go to the support log.
 
+**No step can hang the restore.** Each has a time limit (safety backup 20 min, checks 15 min, closing and reopening
+the database 2 min, photos 15 min); a step that runs over ends the restore as `failed-unchanged` (before the
+replacement) or rolls it back. The copy into the live database is limited by progress instead: if another program
+holds the database, the copy waits and tries again (SQLite refuses at once, without writing anything); if it makes
+no progress for 2 minutes it is cancelled, which SQLite turns into "nothing changed", and the previous data stays.
+Only a copy that could not even be cancelled leaves the app in recovery mode (no automatic rollback that could race
+it). Tested: a hung safety backup, a copy blocked by another program (rolled back by itself, data intact), and 12
+restores in a row while the app kept serving (about 0.3 s each).
+
 ### Interrupted restore (Scenario E)
 
 If the app stops while replacing data, the journal is still there at the next start. The API then:

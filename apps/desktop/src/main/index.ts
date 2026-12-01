@@ -22,7 +22,7 @@ import { registerCloudIpc } from './cloud-ipc.js';
 import { loadRefreshToken, oauthConfig } from './google-oauth.js';
 import { isTrustedRendererUrl } from './ipc-security.js';
 import { INSTALLED_EDITIONS, packagedEdition, WINDOW_TITLES } from './editions.js';
-import { databaseFile, databaseFolder, databaseUrlFor, legacyMysqlRecords } from './local-database.js';
+import { databaseFile, databaseFolder, databaseUrlFor, legacyMysqlRecords, onNetworkDrive } from './local-database.js';
 import { freePort } from './free-port.js';
 import { IMAGE_FOLDER, imageContentType, imagePath } from './product-images.js';
 import { closeImageDecoder, sandboxedImageLoader } from './image-decoder.js';
@@ -37,6 +37,7 @@ const API_SHUTDOWN_TIMEOUT_MS = 3000;
 /** The API's exit codes for a failed database update and for a database newer than the app (apps/api/src/server.ts). */
 const EXIT_MIGRATION_FAILED = 3;
 const EXIT_DATABASE_NEWER = 4;
+const EXIT_SQLITE_BROKEN = 5;
 /** How long a database update may take before start-up is treated as failed. */
 const API_READY_TIMEOUT_MS = 10 * 60_000;
 
@@ -210,7 +211,7 @@ async function getRuntimeStatus(): Promise<RuntimeStatus> {
   const [result, network] = await Promise.all([api.request<HealthData>('/health'), api.request<NetworkStatusDto>('/network/status')]);
   const data = result.success ? result.data : (result as { data?: HealthData }).data;
   if (!data) return { edition, api: 'offline', database: 'unavailable', internet: null };
-  return { edition, api: 'online', database: data.database, internet: network.success ? network.data : null };
+  return { edition, api: 'online', database: data.database, internet: network.success ? network.data : null, storage: data.storage ?? null };
 }
 
 function isTrustedSender(event: IpcMainInvokeEvent): boolean {
@@ -373,6 +374,14 @@ async function startInstalledApp(config: PackagedConfig): Promise<void> {
     return;
   }
 
+  // The records must be on this computer's own disk: over a network share SQLite cannot lock the file reliably.
+  if (await onNetworkDrive(file)) {
+    appLog(`The data folder is on a network drive (${file}); refusing to open the records there`);
+    splash.close();
+    fail('Your records cannot be kept on a network drive', `${appName} keeps the shop's records in a file in this Windows user's AppData folder, and on this computer that folder is on a network drive. Records kept there can be damaged. Ask your support person to keep AppData on this computer's own disk (no folder redirection), then open ${appName} again. Nothing has been changed.`);
+    return;
+  }
+
   const firstRun = !existsSync(file);
   try {
     mkdirSync(databaseFolder(userData), { recursive: true });
@@ -405,6 +414,8 @@ async function startInstalledApp(config: PackagedConfig): Promise<void> {
   appLog(`Local API did not become ready (${outcome})`);
   if (outcome === EXIT_DATABASE_NEWER) {
     fail('Please install the latest version', `Your records were saved by a newer version of ${appName}. Install the latest version to open them. Nothing has been changed.`);
+  } else if (outcome === EXIT_SQLITE_BROKEN) {
+    fail(`Please reinstall ${appName}`, `This copy of ${appName} is incomplete or damaged: a part it needs to read your records does not work. Your records are safe and have not been opened. Install ${appName} again (the same version or newer), then open it.`);
   } else if (outcome === EXIT_MIGRATION_FAILED) {
     fail('The update could not be finished', 'Your records are safe: the update was undone and they are exactly as they were before it (a copy from before the update is also kept). Please contact your support person.');
   } else {

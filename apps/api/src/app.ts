@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sqliteFilePath } from '@pos/database';
 import express, { Router } from 'express';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from 'pino';
@@ -105,7 +106,7 @@ export function createApp({ config, logger, database, passwordAttempts = { windo
   const api = Router();
   // During a restore, nothing but status and progress is served.
   api.use(maintenanceGuard(backups));
-  api.use(createHealthRouter({ edition: config.edition, database }));
+  api.use(createHealthRouter({ edition: config.edition, database, databaseFile: config.DATABASE_URL ? sqliteFilePath(config.DATABASE_URL) : null }));
   api.use('/network', createNetworkRouter(network));
   api.use('/auth', createAuthRouter(auth, passwordAttempts));
   api.use('/products', createProductRouter(products, auth, config.edition));

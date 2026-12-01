@@ -40,7 +40,15 @@ export interface HealthData {
   status: 'ok' | 'degraded';
   edition: BusinessEdition;
   database: DatabaseHealth;
+  /** Free space on the drive holding the database (absent when no database is configured). */
+  storage?: StorageHealth;
   timestamp: string;
+}
+
+/** Free space where the records are kept: low under 1 GB, critical under 200 MB (saving may soon fail). */
+export interface StorageHealth {
+  level: 'ok' | 'low' | 'critical' | 'unknown';
+  freeMb: number | null;
 }
 
 /** The shop's settings as the API keeps them (GET/PUT /api/v1/settings). */
@@ -64,6 +72,8 @@ export interface RuntimeStatus {
   database: DatabaseHealth;
   /** The internet as the API's network monitor last found it; null when the API is not answering. */
   internet: NetworkStatusDto | null;
+  /** Free space where the records are kept; absent when unknown. */
+  storage?: StorageHealth | null;
 }
 
 /**

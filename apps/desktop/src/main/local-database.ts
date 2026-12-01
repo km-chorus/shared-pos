@@ -1,5 +1,6 @@
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import type { BusinessEditionSetting } from '@pos/shared-types';
 import { INSTALLED_EDITIONS } from './editions.js';
 
@@ -24,4 +25,31 @@ export function legacyMysqlRecords(userData: string, edition: BusinessEditionSet
   const folder = databaseFolder(userData);
   if (existsSync(databaseFile(userData, edition))) return null;
   return existsSync(join(folder, 'data')) && existsSync(join(folder, 'state.json')) ? join(folder, 'data') : null;
+}
+
+/** Asks Windows what kind of drive a letter is ("Fixed", "Removable", "Network", …); null when it cannot tell. */
+export type DriveTypeProbe = (driveRoot: string) => Promise<string | null>;
+
+/**
+ * .NET's DriveInfo, through PowerShell: its answer is the drive type's fixed English name on every Windows
+ * language (fsutil's text is translated). Needs no administrator rights. Five seconds at most.
+ */
+export const windowsDriveType: DriveTypeProbe = (driveRoot) => new Promise((resolve) => {
+  const letter = /^[A-Za-z]:/.exec(driveRoot)?.[0];
+  if (!letter || process.platform !== 'win32') return resolve(null);
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[System.IO.DriveInfo]::new('${letter}\\').DriveType`], { timeout: 5000, windowsHide: true }, (error, stdout) => {
+    resolve(error ? null : stdout.trim() || null);
+  });
+});
+
+/**
+ * Whether the database would sit on a network share (a UNC path such as \\server\share, or a mapped network drive).
+ * SQLite needs the file on this computer's own disk: over a network share its locking is not reliable, and the
+ * file can be damaged. If the drive type cannot be found out, the answer is "not on a network" (the app starts as
+ * before): this check must never stop a shop for nothing.
+ */
+export async function onNetworkDrive(file: string, probe: DriveTypeProbe = windowsDriveType): Promise<boolean> {
+  if (/^(\\\\|\/\/)/.test(file)) return true;
+  const root = parse(file).root;
+  return (await probe(root)) === 'Network';
 }

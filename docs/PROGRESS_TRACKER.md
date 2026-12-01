@@ -35,6 +35,22 @@ Last updated: 2026-11-28 (SQLite as the primary offline database)
 | DB | **SQLite as the primary offline database** for all three editions: Prisma on SQLite (WAL, foreign keys, busy timeout, one connection), SQL rewritten for SQLite, backups as encrypted SQLite copies (format 3), restore by SQLite's online backup, migrations applied by the app with a copy first, no MySQL in the installers, MySQL data brought across and verified, installation identity for future sync ([DATABASE.md](DATABASE.md), [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md)) | All | Done 2026-11-28, awaiting review |
 | Fix | **Installed apps could not start** (`Cannot find package @prisma/client`): electron-builder left the API's Prisma client out of every installer. Fixed by `scripts/after-pack.cjs` (copies it, fails the build if missing). Verified by starting a build placed outside the repository | All | Fixed 2026-11-28, awaiting review |
 
+## Deployment hardening (2026-11-30)
+
+Fixes for what could break the installed app, after the SQLite change (all on branch `feature/sqlite-offline-database`):
+
+1. **Old builds removed, version 0.2.0**: the MySQL builds and installers in `apps/desktop/release` deleted; only the 0.2.0 SQLite installers remain (`release/installers/`).
+2. **The till never freezes during a backup**: long SQLite checks run in a worker thread (measured 4.7 s freeze → about 20 ms).
+3. **Integrity rules guarded**: `database-rules.test.ts` fails if any of the 29 CHECKs or 9 case-insensitive columns is missing after all migrations (rules listed once in `sqlite-rules.mjs`).
+4. **Work committed** on `feature/sqlite-offline-database` (not pushed).
+5. **Restores cannot hang**: a time limit on every step; the copy waits out a lock, is cancelled when it stops progressing (data unchanged), and rolls back by itself. 12 restores in a row: about 0.3 s each.
+6. **Report figures with whole and fractional money mixed**: 35 read routes tested with whole amounts first; all answer, with exact totals. (No new bug found.)
+7. **Disk space**: free space in the health check and the sidebar (low under 1 GB, critical under 200 MB); a save that fails on a full disk gets a plain 507 message; a stale "check that MySQL is running" message replaced.
+8. **Built-in SQLite checked at start-up**; a broken one stops with exit code 5 and a "please reinstall" message.
+9. **Network drives refused** (UNC paths and mapped network drives).
+
+Still open: a test on a clean Windows computer (Windows Sandbox is not enabled on the build PC) and code signing (needs a certificate). See [PACKAGING_AND_DEPLOYMENT.md](PACKAGING_AND_DEPLOYMENT.md#4-before-giving-an-installer-to-a-shop).
+
 ## SQLite as the primary offline database (2026-11-28)
 
 Design: [DATABASE.md](DATABASE.md). Future synchronisation (design only): [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md).

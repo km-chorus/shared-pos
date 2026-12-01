@@ -211,6 +211,23 @@ done, `mysqldump` copies of both MySQL databases were saved outside the reposito
 all still there. To go back, install the previous app version; to try again, delete the new `.db` file (and its
 `-wal`, `-shm` files) and run the tool again.
 
+## Safety at run time
+
+- **Built-in SQLite checked at start-up** (`verifySqliteRuntime`): before anything opens the shop's database, the API
+  checks that Node's built-in SQLite (in Electron's Node; still marked experimental upstream) has the functions used
+  here, runs SQL, enforces foreign keys and is at least 3.37. If not, start-up stops with exit code 5 and the app
+  asks for a reinstall; the records are not opened. Electron stays pinned (38.8.6); upgrade it only together with
+  a full test run.
+- **Long checks off the till's thread**: integrity checks and migrating a restored copy run in a worker thread
+  (`sqlite-worker.ts`, shipped as `resources/api/sqlite-worker.mjs`), so a backup never freezes the till. Measured:
+  a check that froze the API for 4.7 s on a large file pauses it for about 20 ms in the worker.
+- **Disk space**: the health check reports the free space on the database's drive (`ok`, `low` under 1 GB,
+  `critical` under 200 MB; megabytes only, never a path); the sidebar warns at `low` and `critical`. A save refused
+  because the disk is full answers `507 DISK_FULL` with a plain message; SQLite has rolled the operation back.
+- **Network drives refused**: the installed app does not open its records on a UNC path or a mapped network drive
+  (SQLite's locking is not reliable over a network share). If Windows cannot say what the drive is, the app opens
+  as normal.
+
 ## Integrity checks
 
 `checkDatabaseFile()` (`sqlite-file.ts`) runs SQLite's `integrity_check` and `foreign_key_check`, checks every
