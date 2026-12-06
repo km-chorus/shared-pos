@@ -24,6 +24,23 @@
 .summary-card.is-selected, .summary-card.is-selected:hover { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .summary-card.is-selected .summary-card-note { color: var(--accent-hover); font-weight: 550; }
 
+
+/*
+ * Each card in a row has its own faint tint (low opacity over white, so text keeps its contrast), in a fixed order:
+ * blue, green, amber, violet, teal, rose. The icon well turns see-through white so the tint shows round it.
+ * Warning and danger icons keep their own colours; a selected filter card keeps the accent look.
+ */
+.summary-cards > :nth-child(6n + 1) { --card-tint: rgb(37 99 235 / 6%); --card-edge: rgb(37 99 235 / 16%); }
+.summary-cards > :nth-child(6n + 2) { --card-tint: rgb(22 163 74 / 6%); --card-edge: rgb(22 163 74 / 16%); }
+.summary-cards > :nth-child(6n + 3) { --card-tint: rgb(217 119 6 / 6%); --card-edge: rgb(217 119 6 / 18%); }
+.summary-cards > :nth-child(6n + 4) { --card-tint: rgb(124 58 237 / 5%); --card-edge: rgb(124 58 237 / 15%); }
+.summary-cards > :nth-child(6n + 5) { --card-tint: rgb(13 148 136 / 6%); --card-edge: rgb(13 148 136 / 16%); }
+.summary-cards > :nth-child(6n + 6) { --card-tint: rgb(225 29 72 / 5%); --card-edge: rgb(225 29 72 / 14%); }
+.summary-card { border-color: var(--card-edge, var(--border)); background: linear-gradient(var(--card-tint, transparent), var(--card-tint, transparent)), var(--surface); }
+.summary-card-icon.is-neutral { background: rgb(255 255 255 / 75%); }
+.summary-card.is-filter:hover { border-color: var(--card-edge, var(--control)); background: linear-gradient(var(--card-tint, transparent), var(--card-tint, transparent)), linear-gradient(var(--card-tint, transparent), var(--card-tint, transparent)), var(--surface); }
+.summary-card.is-selected, .summary-card.is-selected:hover { border-color: var(--accent); background: var(--accent-soft); }
+
 @media (max-width: 1180px) {
   .summary-cards { grid-template-columns: repeat(var(--cards-narrow, 3), minmax(0, 1fr)); }
 }

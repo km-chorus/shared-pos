@@ -120,4 +120,3 @@
 .staff-table td { vertical-align: middle; }
 .staff-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; white-space: nowrap; }
 .staff-form { display: grid; gap: 12px; max-width: 460px; }
-.col-cashier { width: 140px; }

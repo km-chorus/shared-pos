@@ -10,6 +10,8 @@
 
 /* ---------- Table ---------- */
 .sales-table { min-width: 1040px; }
+/* The owner sees who served each sale, under its date and time. */
+.sales-table .sale-cashier { display: block; overflow: hidden; color: var(--muted); font-family: var(--font); font-size: var(--fs-small); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .sales-table col.col-ref { width: 112px; }
 .sales-table col.col-when { width: 140px; }
 .sales-table col.col-qty { width: 56px; }
