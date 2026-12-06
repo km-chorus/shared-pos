@@ -81,13 +81,10 @@ export function DashboardPage() {
           todayRevenue={money(summary?.sales.today.netSales)}
           todayTransactions={summary?.sales.today.transactions ?? 0}
           todayProfit={money(summary?.sales.today.grossProfit)}
-          yesterdayRevenue={money(summary?.sales.yesterday.netSales)}
           todayByMethod={{ cash: money(summary?.todayByMethod.cash), momo: money(summary?.todayByMethod.momo) }}
-          week={{ revenue: money(summary?.sales.thisWeek.netSales), previous: money(summary?.sales.lastWeek.netSales) }}
-          month={{ label: monthFormatter.format(now), revenue: money(summary?.sales.thisMonth.netSales), previous: money(summary?.sales.lastMonth.netSales), profit: money(summary?.sales.thisMonth.grossProfit) }}
+          weekRevenue={money(summary?.sales.thisWeek.netSales)}
+          month={{ label: monthFormatter.format(now), revenue: money(summary?.sales.thisMonth.netSales) }}
           outstanding={money(summary?.outstanding)}
-          lastSale={data?.recent[0]}
-          asOf={summary ? new Date(summary.asOf) : now}
         />
         <InventoryCard
           loading={!summary}
@@ -96,9 +93,8 @@ export function DashboardPage() {
           lowStock={summary?.inventory.lowStock ?? 0}
           expiringSoon={summary?.inventory.expiringBatches ?? 0}
           expired={summary?.inventory.expiredBatches ?? 0}
-          horizonDays={summary?.inventory.horizonDays}
         />
-        <RecentTransactions sales={data?.recent ?? []} total={data?.total ?? 0} />
+        <RecentTransactions sales={data?.recent ?? []} />
         <AttentionList items={attention} loading={!summary} />
       </div>
     </div>

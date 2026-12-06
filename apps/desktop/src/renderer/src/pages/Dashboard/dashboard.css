@@ -30,7 +30,6 @@
 .sales-amount.is-hidden { color: var(--faint); letter-spacing: 0.04em; }
 .sales-caption { margin-top: 6px; color: var(--muted); }
 .sales-caption .num { color: var(--text); font-weight: 600; }
-.sales-methods { margin-top: 2px; font-size: 13px; }
 .sales-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: auto 0 0; border-top: 1px solid var(--border); background: var(--raised); border-radius: 0 0 var(--radius-card) var(--radius-card); }
 .sales-facts > div { min-width: 0; padding: 14px 20px 16px; }
 .sales-facts > div + div { border-left: 1px solid var(--border); }
@@ -47,7 +46,6 @@
 .inventory-row.is-danger .inventory-icon { color: var(--negative); }
 .inventory-copy { display: flex; min-width: 0; flex-direction: column; }
 .inventory-label { font-weight: 550; }
-.inventory-hint { overflow: hidden; color: var(--muted); font-size: var(--fs-small); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .inventory-value { font-size: 20px; font-weight: 650; line-height: 28px; }
 .inventory-row.is-warning .inventory-value { color: var(--warning-ink); }
 .inventory-row.is-danger .inventory-value { color: var(--negative); }
@@ -76,7 +74,6 @@ a.tx-receipt:hover { color: var(--accent); }
 .tx-amount { font-weight: 650; }
 .method-chip { display: inline-flex; height: 22px; align-items: center; padding: 0 9px; border-radius: 999px; color: var(--pill-neutral-ink); background: var(--pill-neutral-bg); font-size: var(--fs-small); font-weight: 550; white-space: nowrap; }
 
-.attention-head { display: flex; min-height: 36px; align-items: center; justify-content: space-between; padding: 0 20px 0 40px; border-bottom: 1px solid var(--rule); color: var(--muted); font-size: var(--fs-small); }
 .attention-list { margin: 0; padding: 0; list-style: none; }
 .attention-list li + li { border-top: 1px solid var(--rule); }
 .attention-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 56px; padding: 0 20px; color: inherit; text-decoration: none; transition: background 120ms ease; }
@@ -103,5 +100,31 @@ a.tx-receipt:hover { color: var(--accent); }
 }
 
 /* Comparisons under a figure: today vs yesterday, this week and month vs the last. */
-.sales-compare { margin-top: 2px; }
-.sales-facts dd.fact-compare { margin: 2px 0 0; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 16px; }
+
+/* Card tints: each dashboard card has its own soft colour, at low opacity over white so text keeps its contrast.
+   Inner wells, rules and hovers are see-through so the tint shows through them. */
+.dash-grid > .card {
+  --card-tint: transparent;
+  --card-edge: var(--border);
+  border-color: var(--card-edge);
+  background: linear-gradient(var(--card-tint), var(--card-tint)), var(--surface);
+}
+.dash-grid > .sales-card { --card-tint: rgb(37 99 235 / 6%); --card-edge: rgb(37 99 235 / 16%); }
+.dash-grid > .inventory-card { --card-tint: rgb(22 163 74 / 6%); --card-edge: rgb(22 163 74 / 16%); }
+.dash-grid > .recent-card { --card-tint: rgb(217 119 6 / 6%); --card-edge: rgb(217 119 6 / 18%); }
+.dash-grid > .attention-card { --card-tint: rgb(124 58 237 / 5%); --card-edge: rgb(124 58 237 / 15%); }
+
+.dash-grid .sales-facts { border-top-color: var(--card-edge); background: rgb(255 255 255 / 55%); }
+.dash-grid .sales-facts > div + div { border-left-color: var(--card-edge); }
+.dash-grid .list-card .card-head,
+.dash-grid .card-footer-link { border-color: var(--card-edge); }
+.dash-grid .inventory-icon { background: rgb(255 255 255 / 70%); }
+.dash-grid .inventory-row:hover,
+.dash-grid .attention-row:hover,
+.dash-grid .card-footer-link:hover { background: rgb(255 255 255 / 55%); }
+.dash-grid .tx-head { border-bottom-color: var(--card-edge); }
+.dash-grid .method-chip { background: rgb(255 255 255 / 75%); }
+
+@media (max-width: 860px) {
+  .dash-grid .sales-facts > div + div { border-top-color: var(--card-edge); }
+}

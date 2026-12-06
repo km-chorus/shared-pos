@@ -5,7 +5,6 @@ import { formatGhc, formatTime } from '../../../lib/format.js';
 
 interface RecentTransactionsProps {
   sales: SaleRecord[];
-  total: number;
 }
 
 /** The dashboard always shows this many; the rest are one click away on Sales history. */
@@ -23,16 +22,15 @@ function when(soldAt: string): string {
   return `${day}, ${formatTime(soldAt)}`;
 }
 
-export function RecentTransactions({ sales, total }: RecentTransactionsProps) {
+export function RecentTransactions({ sales }: RecentTransactionsProps) {
   return (
-    <section className="card list-card" aria-labelledby="recent-title">
+    <section className="card list-card recent-card" aria-labelledby="recent-title">
       <div className="card-head">
         <h2 id="recent-title">Recent transactions</h2>
-        <span className="card-count num">{Math.min(RECENT_TRANSACTION_LIMIT, sales.length)} of {total}</span>
       </div>
 
       {sales.length === 0 ? (
-        <p className="list-empty">No sales yet. Completed sales will appear here.</p>
+        <p className="list-empty">No sales yet.</p>
       ) : (
         <div className="tx-table" role="table" aria-label="Five most recent sales">
           <div className="tx-row tx-head" role="row">
@@ -56,7 +54,7 @@ export function RecentTransactions({ sales, total }: RecentTransactionsProps) {
       )}
 
       <Link className="card-footer-link" to="/sales">
-        View all transactions <ArrowRight size={15} aria-hidden="true" />
+        View all <ArrowRight size={15} aria-hidden="true" />
       </Link>
     </section>
   );

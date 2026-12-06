@@ -1,20 +1,24 @@
 import { useId, useState, type ReactNode, type Ref } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, WifiOff } from 'lucide-react';
 import { edition } from '../../edition/edition.js';
 import { ChorvexLogo } from '../../components/ui/ChorvexLogo.js';
 
-/** The frame every sign-in screen shares: the edition's brand above one centred card. */
+/**
+ * The frame every sign-in screen shares, in two columns: the edition's brand on the left, the form on the right.
+ * On a narrow window the brand sits above the form.
+ */
 export function AuthLayout({ title, lead, wide = false, children }: { title: string; lead?: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
     <div className="auth-screen">
-      <main className={`auth-panel${wide ? ' is-wide' : ''}`} aria-labelledby="auth-title">
+      <aside className="auth-side">
         <ChorvexLogo className="auth-maker" />
         <div className="auth-brand">
-          <span className="auth-brand-copy">
-            <span className="auth-brand-name">{edition.appName}</span>
-            <span className="auth-brand-edition">{edition.editionLabel} edition</span>
-          </span>
+          <span className="auth-brand-name">{edition.appName}</span>
+          <span className="auth-brand-edition">{edition.editionLabel} edition</span>
         </div>
+        <p className="auth-footnote"><WifiOff size={14} strokeWidth={1.75} aria-hidden="true" />Works offline</p>
+      </aside>
+      <main className={`auth-panel${wide ? ' is-wide' : ''}`} aria-labelledby="auth-title">
         <section className="auth-card">
           <header className="auth-card-header">
             <h1 id="auth-title">{title}</h1>
@@ -22,7 +26,6 @@ export function AuthLayout({ title, lead, wide = false, children }: { title: str
           </header>
           {children}
         </section>
-        <p className="auth-footnote">Works without internet. Your records stay on this computer.</p>
       </main>
     </div>
   );
