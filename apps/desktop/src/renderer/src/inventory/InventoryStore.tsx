@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { edition } from '../edition/edition.js';
+import { useIsOwner } from '../auth/AuthProvider.js';
 import { formToBody, loadCatalogue, productFromDto, productsApi, type ApiResult } from '../api/productsApi.js';
 import { batchFromDto, inventoryApi, loadStock, movementFromDto, receiptsFromMovements } from '../api/inventoryApi.js';
 import { loadSales, saleFromDto, salesApi } from '../api/salesApi.js';
@@ -182,6 +183,8 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   const submittedSales = useRef(new Set<string>());
 
   const [attempt, setAttempt] = useState(0);
+  // An attendant's screens load no stock movement history (it is the owner's).
+  const isOwner = useIsOwner();
   useEffect(() => {
     let cancelled = false;
     dispatch({ type: 'loading' });
@@ -192,7 +195,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
         return;
       }
       // Each installation's database holds only its own edition's products and stock.
-      void loadStock().then((stock) => {
+      void loadStock({ includeMovements: isOwner }).then((stock) => {
         if (cancelled) return;
         if (!stock.ok) {
           dispatch({ type: 'load-failed', message: stock.failure.message });
@@ -213,7 +216,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
       });
     });
     return () => { cancelled = true; };
-  }, [attempt]);
+  }, [attempt, isOwner]);
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
 
   const location = useLocation();

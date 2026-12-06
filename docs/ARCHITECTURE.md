@@ -2,13 +2,13 @@
 
 ## Scope
 
-The repository is an npm-workspaces monorepo for one shared TypeScript codebase and three separately configured offline desktop editions (Drug Store, Agro-Chemicals, Supermarket). Each installation keeps its records in its own **SQLite** database file on the shop's computer (since 2026-11-28; before that, MySQL): see [DATABASE.md](DATABASE.md). The API (`/api/v1`, owner authentication) is described in [BACKEND.md](BACKEND.md). How local databases will later synchronise with a central MySQL database: [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md) (design only; not built).
+The repository is an npm-workspaces monorepo for one shared TypeScript codebase and three separately configured offline desktop editions (Drug Store, Agro-Chemicals, Supermarket). Each installation keeps its records in its own **SQLite** database file on the shop's computer (since 2026-11-28; before that, MySQL): see [DATABASE.md](DATABASE.md). The API (`/api/v1`, owner and attendant accounts) is described in [BACKEND.md](BACKEND.md). How local databases will later synchronise with a central MySQL database: [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md) (design only; not built).
 
 ## Runtime Boundaries
 
 ```text
 React renderer
-  | window.pos: getRuntimeStatus, auth.* (fixed IPC channels)
+  | window.pos: getRuntimeStatus, auth.*, staff.*, ... (fixed IPC channels)
 Preload bridge (context isolation, sandbox)
   | sender-checked, shape-checked IPC
 Electron main process (client secret + session token in memory)
@@ -234,6 +234,10 @@ With a product filter, the figures use that product's sale lines only. Sales are
 - `window.pos.reports` and `window.pos.dashboard` use 12 fixed, read-only, sender-checked channels (`reports-ipc.ts`).
 - The Dashboard and the five report pages load their figures from these. Adapters in `api/reportsApi.ts` map the results onto the existing figure cards, rank lists, chart and tables.
 - CSV exports are built from the same rows the tables show. Paged lists are loaded up to 5,000 rows, and the table says so if a range holds more.
+
+## Accounts and roles (2026-12-06)
+
+One owner and any number of attendants, all on the shop's own computer. The local service decides what each account may do on every request (`requireOwner`, `requireUser` + `ownerOnly`) and removes costs from what attendants receive; sales lists for an attendant hold only their own sales. The renderer reads the role from the signed-in profile (`useIsOwner()`) only to hide what would be refused: `OwnerOnly` routes send an attendant to the till, and the sidebar shows them only `ATTENDANT_PATHS` (`app/RoleRoutes.tsx`). An account with `mustChangePassword` sees only the "choose your password" screen. Details: [SECURITY.md](SECURITY.md#staff-accounts-2026-12-06).
 
 ## Edition and Data Isolation
 

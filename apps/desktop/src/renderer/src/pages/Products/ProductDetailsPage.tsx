@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useIsOwner } from '../../auth/AuthProvider.js';
 import { ChevronLeft, Pencil } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import type { ApiFailure } from '@pos/shared-types';
@@ -19,6 +20,7 @@ export function ProductDetailsPage() {
   const [product, setProduct] = useState<Product | null>(null);
   const [loadFailure, setLoadFailure] = useState<ApiFailure | null>(null);
   const [statusTarget, setStatusTarget] = useState<Product | null>(null);
+  const isOwner = useIsOwner();
   const [changing, setChanging] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const batches = useMemo(() => store.batches.filter((batch) => batch.productId === productId), [store.batches, productId]);
@@ -83,10 +85,12 @@ export function ProductDetailsPage() {
           </div>
           <p className="page-sub num">{product.sku}</p>
         </div>
-        <Link className="button" to={`/products/${product.id}/edit`}>
-          <Pencil size={15} strokeWidth={1.75} aria-hidden="true" />
-          Edit
-        </Link>
+        {isOwner && (
+          <Link className="button" to={`/products/${product.id}/edit`}>
+            <Pencil size={15} strokeWidth={1.75} aria-hidden="true" />
+            Edit
+          </Link>
+        )}
       </header>
 
       {store.notice && <InlineNotice key={store.notice.id} tone={store.notice.tone} message={store.notice.message} onDismiss={store.dismissNotice} />}
@@ -100,9 +104,11 @@ export function ProductDetailsPage() {
         <ProductStock product={product} stock={summarizeStock(product, batches, store.now)} batches={batches} now={store.now} />
       </div>
 
-      <button className="text-button" type="button" disabled={changing} onClick={() => setStatusTarget(product)}>
-        {inactive ? 'Activate product' : 'Deactivate product'}
-      </button>
+      {isOwner && (
+        <button className="text-button" type="button" disabled={changing} onClick={() => setStatusTarget(product)}>
+          {inactive ? 'Activate product' : 'Deactivate product'}
+        </button>
+      )}
 
       <ProductStatusDialog product={statusTarget} onConfirm={(target) => void confirmStatus(target)} onCancel={() => setStatusTarget(null)} />
     </div>

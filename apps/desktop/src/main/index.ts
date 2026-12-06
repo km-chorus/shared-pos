@@ -16,6 +16,7 @@ import { registerBatchIpc } from './batch-ipc.js';
 import { registerSalesIpc } from './sales-ipc.js';
 import { registerReportsIpc } from './reports-ipc.js';
 import { registerSettingsIpc } from './settings-ipc.js';
+import { registerStaffIpc } from './staff-ipc.js';
 import { registerBackupIpc } from './backup-ipc.js';
 import { loadKey, type StoredKey } from './backup-key.js';
 import { registerCloudIpc } from './cloud-ipc.js';
@@ -231,6 +232,7 @@ function registerIpcHandlers(): void {
     registerSalesIpc(ipcMain, api, isTrustedSender);
     registerReportsIpc(ipcMain, api, isTrustedSender);
     registerSettingsIpc(ipcMain, api, isTrustedSender);
+    registerStaffIpc(ipcMain, api, isTrustedSender);
     registerBackupIpc(ipcMain, api, isTrustedSender, {
       chooseFolder: async () => {
         const result = await dialog.showOpenDialog(mainWindow ?? undefined as never, { title: 'Choose a folder on the USB drive for backups', properties: ['openDirectory', 'createDirectory'] });

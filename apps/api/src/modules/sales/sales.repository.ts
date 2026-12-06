@@ -47,21 +47,25 @@ export function toSaleDto(row: SaleRow): SaleDto {
   };
 }
 
-export function saleWhere(query: SaleListQuery, range: { gte?: Date; lt?: Date }): Prisma.SaleWhereInput {
+export function saleWhere(query: SaleListQuery, range: { gte?: Date; lt?: Date }, cashierId?: string): Prisma.SaleWhereInput {
   const and: Prisma.SaleWhereInput[] = [];
+  // An attendant's list: their own sales only.
+  if (cashierId) and.push({ cashierId });
   if (range.gte || range.lt) and.push({ soldAt: { ...(range.gte ? { gte: range.gte } : {}), ...(range.lt ? { lt: range.lt } : {}) } });
   if (query.status) and.push({ status: query.status.toUpperCase() as 'COMPLETED' });
   if (query.method) and.push({ payments: { some: { method: query.method === 'cash' ? 'CASH' : 'MOMO' } } });
   const term = query.search?.trim();
   if (term) {
-    const contains = term.replace(/[\\%_]/g, (character) => `\\${character}`);
+    // SQLite: Prisma's contains sends the text as it is, so it must not be escaped the MySQL way (a typed % or _
+    // then acts as a wildcard, which only ever finds more).
+    const contains = term;
     and.push({ OR: [{ receiptNumber: { contains } }, { items: { some: { productName: { contains } } } }, { items: { some: { sku: { contains } } } }] });
   }
   return and.length > 0 ? { AND: and } : {};
 }
 
-export async function listSales(db: Db, query: SaleListQuery, range: { gte?: Date; lt?: Date }): Promise<SaleListResult> {
-  const where = saleWhere(query, range);
+export async function listSales(db: Db, query: SaleListQuery, range: { gte?: Date; lt?: Date }, cashierId?: string): Promise<SaleListResult> {
+  const where = saleWhere(query, range, cashierId);
   const [total, rows, completed] = await Promise.all([
     db.sale.count({ where }),
     db.sale.findMany({ where, include: saleInclude, orderBy: [{ soldAt: query.direction }, { receiptNumber: query.direction }], skip: (query.page - 1) * query.pageSize, take: query.pageSize }),

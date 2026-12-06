@@ -52,7 +52,8 @@ describe('sidebar connection status', () => {
     const source = readFileSync(join(__dirname, 'connectionStatus.ts'), 'utf8');
     expect(source).not.toMatch(/navigator\.onLine/);
     const sidebar = readFileSync(join(__dirname, 'AppSidebar.tsx'), 'utf8');
-    expect(sidebar).toMatch(/useConnectionStatus\(\)/);
+    // The sidebar passes whether to include the owner's Google Drive status, nothing about the network.
+    expect(sidebar).toMatch(/useConnectionStatus\((isOwner)?\)/);
   });
 });
 

@@ -47,6 +47,29 @@ export function validateSetup(values: { displayName: string; username: string; p
   return errors;
 }
 
+export type PasswordChangeField = 'currentPassword' | 'newPassword' | 'confirm';
+
+/** A new password, the same rules as the owner's: checked here, and again by the local service. */
+export function newPasswordProblem(password: string, username: string): string | undefined {
+  if (!password) return 'Choose a password.';
+  if (password.length < MIN_PASSWORD_LENGTH) return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
+  if (password.length > 128) return 'Use 128 characters or fewer.';
+  if (passwordStrength(password).score < 3) return 'Mix upper- and lower-case letters with numbers or symbols.';
+  if (username && password.toLowerCase() === username) return 'The password must be different from the username.';
+  return undefined;
+}
+
+export function validatePasswordChange(values: { currentPassword: string; newPassword: string; confirm: string }, username: string): Partial<Record<PasswordChangeField, string>> {
+  const errors: Partial<Record<PasswordChangeField, string>> = {};
+  if (!values.currentPassword) errors.currentPassword = 'Enter your current password.';
+  const problem = newPasswordProblem(values.newPassword, username);
+  if (problem) errors.newPassword = problem;
+  else if (values.newPassword === values.currentPassword) errors.newPassword = 'Choose a password different from the current one.';
+  if (!values.confirm) errors.confirm = 'Type the new password again.';
+  else if (values.newPassword && values.confirm !== values.newPassword) errors.confirm = 'The two passwords do not match.';
+  return errors;
+}
+
 /** Field errors the service returned ("body.password"), keyed by form field. The first message per field wins. */
 export function fieldErrorsFrom<F extends string>(failure: ApiFailure, fields: readonly F[]): Partial<Record<F, string>> {
   const errors: Partial<Record<F, string>> = {};

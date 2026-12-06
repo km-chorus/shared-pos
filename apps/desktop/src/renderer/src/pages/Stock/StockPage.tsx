@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useIsOwner } from '../../auth/AuthProvider.js';
 import { PackagePlus, Search, SlidersHorizontal } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { InlineNotice } from '../../components/ui/InlineNotice.js';
@@ -46,6 +47,7 @@ function writeParams(query: StockQuery): URLSearchParams {
 }
 
 export function StockPage() {
+  const isOwner = useIsOwner();
   const store = useInventory();
   const [params, setParams] = useSearchParams();
   const query = readParams(params);
@@ -67,7 +69,7 @@ export function StockPage() {
           <h1>Stock management</h1>
           <p className="page-sub">Receive deliveries, record adjustments and track every stock movement.</p>
         </div>
-        <div className="page-head-actions">
+        {isOwner && <div className="page-head-actions">
           <Link className="button" to="/stock/adjust">
             <SlidersHorizontal size={16} strokeWidth={1.75} aria-hidden="true" />
             Stock adjustment
@@ -76,7 +78,7 @@ export function StockPage() {
             <PackagePlus size={16} strokeWidth={1.75} aria-hidden="true" />
             Receive stock
           </Link>
-        </div>
+        </div>}
       </header>
 
       {store.notice && <InlineNotice key={store.notice.id} tone={store.notice.tone} message={store.notice.message} onDismiss={store.dismissNotice} />}
@@ -88,13 +90,13 @@ export function StockPage() {
           <button type="button" role="tab" id="tab-inventory" aria-controls="panel-inventory" aria-selected={query.tab === 'inventory'} className={`tab${query.tab === 'inventory' ? ' is-active' : ''}`} onClick={() => update({ tab: 'inventory' })}>
             Inventory
           </button>
-          <button type="button" role="tab" id="tab-movements" aria-controls="panel-movements" aria-selected={query.tab === 'movements'} className={`tab${query.tab === 'movements' ? ' is-active' : ''}`} onClick={() => update({ tab: 'movements' })}>
+          {isOwner && <button type="button" role="tab" id="tab-movements" aria-controls="panel-movements" aria-selected={query.tab === 'movements'} className={`tab${query.tab === 'movements' ? ' is-active' : ''}`} onClick={() => update({ tab: 'movements' })}>
             Movement history
             <span className="tab-count num">{loading ? '—' : store.movements.length}</span>
-          </button>
+          </button>}
         </div>
 
-        {query.tab === 'inventory' ? (
+        {query.tab === 'inventory' || !isOwner ? (
           <div role="tabpanel" id="panel-inventory" aria-labelledby="tab-inventory">
             <div className="list-bar">
               <label className="filter-search">
@@ -134,7 +136,7 @@ export function StockPage() {
               />
             )}
           </div>
-        ) : (
+        ) : isOwner && (
           <div role="tabpanel" id="panel-movements" aria-labelledby="tab-movements">
             <MovementHistory products={store.products} loading={loading} refreshKey={store.movements.length} />
           </div>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useIsOwner } from '../../auth/AuthProvider.js';
 import { Download, LayoutGrid, List, Plus, RefreshCw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ProductListResult } from '@pos/shared-types';
@@ -79,6 +80,7 @@ const needsStock = (query: ProductQuery) => query.view !== 'all' || query.sortKe
 type ServerState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; result: ProductListResult };
 
 export function ProductListPage() {
+  const isOwner = useIsOwner();
   const store = useInventory();
   const [params, setParams] = useSearchParams();
   const query = readQuery(params);
@@ -194,10 +196,12 @@ export function ProductListPage() {
             <Download size={16} strokeWidth={1.75} aria-hidden="true" />
             Export
           </button>
-          <Link className="button button-primary" to="/products/new">
-            <Plus size={16} strokeWidth={2} aria-hidden="true" />
-            Add product
-          </Link>
+          {isOwner && (
+            <Link className="button button-primary" to="/products/new">
+              <Plus size={16} strokeWidth={2} aria-hidden="true" />
+              Add product
+            </Link>
+          )}
         </div>
       </header>
 

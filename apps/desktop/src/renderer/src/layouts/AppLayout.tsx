@@ -18,7 +18,7 @@ export function AppLayout() {
     <div className={`app-frame${collapsed ? ' is-collapsed' : ''}`}>
       <AppSidebar collapsed={collapsed} onToggle={() => setCollapsed((value) => !value)} />
       <div className="workspace">
-        <AppHeader sectionLabel={currentSection?.label} pageTitle={currentPage?.label ?? 'Not found'} />
+        <AppHeader sectionLabel={currentSection?.label} pageTitle={currentPage?.label ?? (location.pathname === '/account' ? 'My account' : 'Not found')} />
         <main className="sheet">
           <div className="page-container"><Outlet /></div>
         </main>

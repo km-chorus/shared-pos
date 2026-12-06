@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, Pencil } from 'lucide-react';
+import { useIsOwner } from '../../../auth/AuthProvider.js';
 import type { MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { formatGhc } from '../../../lib/format.js';
@@ -36,6 +37,7 @@ function detailLine(item: ProductListItem): string {
 }
 
 export function ProductTable(props: ProductTableProps) {
+  const isOwner = useIsOwner();
   const navigate = useNavigate();
   const open = (event: MouseEvent<HTMLTableRowElement>, id: string) => {
     if ((event.target as HTMLElement).closest('a, button')) return;
@@ -81,7 +83,7 @@ export function ProductTable(props: ProductTableProps) {
               {props.emptyReason === 'none' ? (
                 <>
                   <p className="table-empty-title">No products yet</p>
-                  <Link className="button button-primary" to="/products/new">Add product</Link>
+                  {isOwner && <Link className="button button-primary" to="/products/new">Add product</Link>}
                 </>
               ) : (
                 <>
@@ -119,9 +121,11 @@ export function ProductTable(props: ProductTableProps) {
                   : <><span className="num stock-qty">{stock.available}</span> <span className="stock-unit">{unitLabel(stock.available, product.unit)}</span></>}
               </td>
               <td className="col-actions">
-                <Link className="icon-button row-edit" to={`/products/${product.id}/edit`} aria-label={`Edit ${product.name}`} title="Edit">
-                  <Pencil size={15} strokeWidth={1.75} />
-                </Link>
+                {isOwner && (
+                  <Link className="icon-button row-edit" to={`/products/${product.id}/edit`} aria-label={`Edit ${product.name}`} title="Edit">
+                    <Pencil size={15} strokeWidth={1.75} />
+                  </Link>
+                )}
               </td>
             </tr>
           );

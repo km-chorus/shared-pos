@@ -17,17 +17,18 @@ export const SIGN_IN_PROTECTIONS = [
   'Passwords are stored only as a slow, salted hash (scrypt); the plain password is never written anywhere.',
   'Sessions end after a period without use, after a maximum length, on Log out, and when the app restarts.',
   'After 5 wrong passwords in a row the account is locked for 15 minutes, so a password cannot be guessed by trying repeatedly.',
-  'Still to come: changing the password from this screen, and a recovery route for a forgotten password.',
+  'Each attendant has their own account and password; the owner adds them, disables them, or sets a new password for one who forgot theirs (Settings › Staff accounts), and an attendant must replace a password the owner set.',
+  'Still to come: a recovery route for a forgotten owner password.',
 ];
 
 /**
- * Change password and log out. Log out ends the real session. The local service has no change-password step
- * yet, so that form validates fully but says plainly that nothing was changed. Password values
+ * Change password and log out, both done by the local service. Password values
  * live only in the input boxes: they are never copied into app state, stored, logged or shown elsewhere.
  */
 export function SecuritySection() {
   const owner = useOwner();
-  const { signOut } = useAuth();
+  const { signOut, changePassword } = useAuth();
+  const [busy, setBusy] = useState(false);
   const refs = { current: useRef<HTMLInputElement>(null), next: useRef<HTMLInputElement>(null), confirm: useRef<HTMLInputElement>(null) };
   const [visible, setVisible] = useState<Record<PasswordField, boolean>>({ current: false, next: false, confirm: false });
   const [strength, setStrength] = useState<PasswordStrength>(passwordStrength(''));
@@ -41,7 +42,8 @@ export function SecuritySection() {
     setVisible({ current: false, next: false, confirm: false });
   };
 
-  const submit = () => {
+  const submit = async () => {
+    if (busy) return;
     const { current, next, confirm } = values();
     const found = validatePasswordChange(current, next, confirm);
     setErrors(found);
@@ -51,19 +53,26 @@ export function SecuritySection() {
       refs[first.key].current?.focus();
       return;
     }
+    setBusy(true);
+    const result = await changePassword(current, next);
+    setBusy(false);
     clear();
-    setFeedback({ tone: 'info', message: 'Not changed: the sign-in service cannot change passwords in this version. Your entries passed every check and have been cleared; nothing was stored or sent.' });
+    if (result.ok) { setErrors({}); setFeedback({ tone: 'success', message: 'Your password has been changed. Other open sessions of your account have been signed out.' }); return; }
+    const wrongCurrent = result.failure.errors?.some((error) => error.path === 'body.currentPassword');
+    if (wrongCurrent) setErrors({ current: 'The current password is not right.' });
+    setFeedback({ tone: 'error', message: result.failure.message });
+    refs.current.current?.focus();
   };
 
   return (
     <SectionFrame
       title="Security"
-      description="Your owner password and signing out."
+      description="Your password and signing out."
       feedback={feedback}
       onDismissFeedback={() => setFeedback(null)}
     >
-      <SettingsCard title="Change password" aside={<span className="tag">Not built yet</span>}>
-        <form className="password-form" onSubmit={(event) => { event.preventDefault(); submit(); }} noValidate>
+      <SettingsCard title="Change password">
+        <form className="password-form" onSubmit={(event) => { event.preventDefault(); void submit(); }} noValidate>
           {FIELDS.map((field) => {
             const id = `setting-password-${field.key}`;
             const error = errors[field.key];
@@ -119,7 +128,7 @@ export function SecuritySection() {
 
           <div className="password-actions">
             <button className="button" type="button" onClick={() => { clear(); setErrors({}); setFeedback(null); }}>Clear</button>
-            <button className="button button-primary" type="submit">Change password</button>
+            <button className="button button-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Change password'}</button>
           </div>
         </form>
       </SettingsCard>

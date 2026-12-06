@@ -1,10 +1,10 @@
 import { Router, type Request, type Response } from 'express';
-import { authenticatedOwner, bearerToken, requireOwner } from '../../middleware/authenticate.js';
+import { authenticatedOwner, bearerToken, requireUser } from '../../middleware/authenticate.js';
 import { rateLimit } from '../../middleware/rate-limit.js';
 import { sendSuccess } from '../../http/responses.js';
 import { validate, validated } from '../../http/request-validation.js';
 import { emptyQuerySchema } from '@pos/shared-validation';
-import { loginSchema, setupOwnerSchema, type LoginInput, type SetupOwnerInput } from './auth.schemas.js';
+import { changePasswordSchema, loginSchema, setupOwnerSchema, type ChangePasswordInput, type LoginInput, type SetupOwnerInput } from './auth.schemas.js';
 import type { AuthService } from './auth.service.js';
 
 const requestId = (request: Request) => (typeof request.id === 'string' ? request.id : undefined);
@@ -27,7 +27,10 @@ function createAuthController(auth: AuthService) {
       sendSuccess(response, null, 'Signed out');
     },
     me(_request: Request, response: Response) {
-      sendSuccess(response, authenticatedOwner(response).owner, 'Signed-in owner');
+      sendSuccess(response, authenticatedOwner(response).owner, 'Signed-in account');
+    },
+    async changePassword(request: Request, response: Response) {
+      sendSuccess(response, await auth.changePassword(authenticatedOwner(response), validated<ChangePasswordInput>(response, 'body'), requestId(request)), 'Password changed');
     },
   };
 }
@@ -41,7 +44,9 @@ export function createAuthRouter(auth: AuthService, limits: { windowMs: number; 
   router.get('/state', validate({ query: emptyQuerySchema }), controller.state);
   router.post('/setup', passwordAttempts, validate({ body: setupOwnerSchema }), controller.setup);
   router.post('/login', passwordAttempts, validate({ body: loginSchema }), controller.login);
-  router.post('/logout', requireOwner(auth), controller.logout);
-  router.get('/me', requireOwner(auth), controller.me);
+  // Signing out, who am I, and changing one's own password work for every account, also before a required change.
+  router.post('/logout', requireUser(auth, { allowPasswordChange: true }), controller.logout);
+  router.get('/me', requireUser(auth, { allowPasswordChange: true }), controller.me);
+  router.post('/password', passwordAttempts, requireUser(auth, { allowPasswordChange: true }), validate({ body: changePasswordSchema }), controller.changePassword);
   return router;
 }

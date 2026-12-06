@@ -18,7 +18,7 @@ Status: planning (Supermarket Task 1). Each step ends with the whole existing te
 | **11. Packaging and acceptance** | Supermarket installer; automated packaged checks (install, scan sale, print, backup and restore with images, update rollback); docs | All | Installer size with images in backups |
 
 **Cashier accounts (D3) and tax (D4) were chosen.** They are scheduled after Step 1 and before Step 7, because they change sign-in, checkout and receipts:
-- **1a. Cashier accounts:** owner and cashier roles, cashier sign-in, rights such as discount limits and refunds needing the owner, and the cashier on every sale and audit entry. This replaces the single-owner rule (`ownerSlot`, `requireOwner`) with roles.
+- **1a. Cashier accounts:** *done 2026-12-06 for all three editions (owner and attendant roles, sign-in, own sales only, the attendant on every sale and audit entry; see [Progress](PROGRESS_TRACKER.md#staff-accounts-2026-12-06)). Discount limits and refunds wait for those features.* Owner and cashier roles, cashier sign-in, rights such as discount limits and refunds needing the owner, and the cashier on every sale and audit entry. This replaces the single-owner rule (`ownerSlot`, `requireOwner`) with roles.
 - **1b. Tax:** owner-configured tax lines (for example VAT and the levies), stored per sale and per line as charged, and shown on receipts and in reports.
 
 ## Working rules for every step

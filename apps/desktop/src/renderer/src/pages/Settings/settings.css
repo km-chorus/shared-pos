@@ -115,3 +115,9 @@
 .cloud-progress { margin: 4px 0 2px; }
 .cloud-progress progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .restore-row .select { min-width: 280px; }
+
+/* Staff accounts (Settings › Staff accounts) */
+.staff-table td { vertical-align: middle; }
+.staff-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; white-space: nowrap; }
+.staff-form { display: grid; gap: 12px; max-width: 460px; }
+.col-cashier { width: 140px; }

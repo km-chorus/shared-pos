@@ -23,6 +23,8 @@ import { createBackupRouter, maintenanceGuard } from './modules/backup/backup.ro
 import { BackupService } from './modules/backup/backup.service.js';
 import { CloudBackupService } from './modules/backup/cloud/cloud.service.js';
 import { createHealthRouter } from './routes/health.js';
+import { StaffService } from './modules/staff/staff.service.js';
+import { createStaffRouter } from './modules/staff/staff.routes.js';
 import { NetworkMonitor } from './modules/network/network.monitor.js';
 import { createNetworkRouter } from './modules/network/network.routes.js';
 import { createSettingsRouter } from './modules/settings/settings.routes.js';
@@ -85,6 +87,7 @@ export function createApp({ config, logger, database, passwordAttempts = { windo
     ...(now ? { now } : {}),
   });
 
+  const staff = new StaffService({ database: () => database.client(), logger, ...(now ? { now } : {}) });
   const products = new ProductService({ database: () => database.client(), logger, edition: config.edition });
 
   const inventory = new InventoryService({ database: () => database.client(), logger, ...(now ? { now } : {}) });
@@ -109,6 +112,7 @@ export function createApp({ config, logger, database, passwordAttempts = { windo
   api.use(createHealthRouter({ edition: config.edition, database, databaseFile: config.DATABASE_URL ? sqliteFilePath(config.DATABASE_URL) : null }));
   api.use('/network', createNetworkRouter(network));
   api.use('/auth', createAuthRouter(auth, passwordAttempts));
+  api.use('/staff', createStaffRouter(staff, auth));
   api.use('/products', createProductRouter(products, auth, config.edition));
   api.use('/inventory', createInventoryRouter(inventory, auth));
   api.use('/batches', createBatchRouter(batches, auth));
@@ -121,5 +125,5 @@ export function createApp({ config, logger, database, passwordAttempts = { windo
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));
-  return Object.assign(app, { services: { auth, products, inventory, batches, sales, reports, settings, backups, cloud, network } });
+  return Object.assign(app, { services: { auth, staff, products, inventory, batches, sales, reports, settings, backups, cloud, network } });
 }

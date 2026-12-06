@@ -1,9 +1,9 @@
 import type { Logger } from 'pino';
 import type { AuthState, OwnerProfile } from '@pos/shared-types';
 import type { PrismaClient, User } from '@pos/database';
-import { conflict, tooManyRequests, unauthenticated } from '../../http/errors.js';
+import { conflict, tooManyRequests, unauthenticated, validationError } from '../../http/errors.js';
 import { recordAudit } from '../audit/audit.js';
-import type { LoginInput, SetupOwnerInput } from './auth.schemas.js';
+import type { ChangePasswordInput, LoginInput, SetupOwnerInput } from './auth.schemas.js';
 import * as repository from './auth.repository.js';
 import { hashPassword, needsRehash, verifyPassword } from './password.js';
 import { hashSessionToken, newSessionToken } from './session-token.js';
@@ -35,12 +35,16 @@ interface AuthServiceOptions {
 }
 
 export function toOwnerProfile(user: User): OwnerProfile {
-  return { id: user.id, username: user.username, displayName: user.displayName, lastLoginAt: user.lastLoginAt?.toISOString() ?? null };
+  return {
+    id: user.id, username: user.username, displayName: user.displayName, lastLoginAt: user.lastLoginAt?.toISOString() ?? null,
+    role: user.role === 'OWNER' ? 'owner' : 'attendant', mustChangePassword: user.mustChangePassword,
+  };
 }
 
 /**
- * Owner authentication: one-time owner setup, sign-in with lock-out, and sessions that end by idle
- * timeout, absolute expiry, log out or restart. All failures to sign in give the same message, whether
+ * Authentication for the owner and the attendants: one-time owner setup, sign-in with lock-out, changing one's own
+ * password, and sessions that end by idle timeout, absolute expiry, log out, restart, or the owner disabling the
+ * account or resetting its password. All failures to sign in give the same message, whether
  * the username exists or not, and take about as long.
  */
 export class AuthService {
@@ -121,11 +125,11 @@ export class AuthService {
     const upgraded = needsRehash(user.passwordHash) ? await hashPassword(input.password) : undefined;
     const signedIn = await repository.recordSuccessfulLogin(db, user.id, now, upgraded);
     await audit('SUCCESS', user.id);
-    this.options.logger.info({ requestId, userId: user.id }, 'Owner signed in');
+    this.options.logger.info({ requestId, userId: user.id, role: signedIn.role }, 'Signed in');
     return { owner: toOwnerProfile(signedIn), session: await this.issueSession(db, user.id) };
   }
 
-  /** Checks a presented token. Throws UNAUTHENTICATED for anything not a live session of an active owner. */
+  /** Checks a presented token. Throws UNAUTHENTICATED for anything not a live session of an active account. */
   async verifySession(token: string): Promise<AuthenticatedOwner> {
     const db = await this.options.database();
     const now = this.now();
@@ -139,6 +143,25 @@ export class AuthService {
     if (session.user.status !== 'ACTIVE') throw unauthenticated();
     if (now.getTime() - session.lastSeenAt.getTime() >= TOUCH_INTERVAL_MS) await repository.touchSession(db, session.id, now);
     return { owner: toOwnerProfile(session.user), sessionId: session.id };
+  }
+
+  /**
+   * The signed-in account changes its own password (an attendant must, after the owner chose it). The current
+   * password is checked; the account's other sessions end, this one stays signed in.
+   */
+  async changePassword(authenticated: AuthenticatedOwner, input: ChangePasswordInput, requestId?: string): Promise<OwnerProfile> {
+    const db = await this.options.database();
+    const user = await db.user.findUniqueOrThrow({ where: { id: authenticated.owner.id } });
+    if (!(await verifyPassword(input.currentPassword, user.passwordHash))) {
+      await recordAudit(db, this.options.logger, { action: 'auth.password-change', outcome: 'FAILURE', actorId: user.id, details: { reason: 'wrong-password' }, ...(requestId ? { requestId } : {}) });
+      throw validationError([{ path: 'body.currentPassword', message: 'The current password is not right.' }]);
+    }
+    if (input.newPassword.toLowerCase() === user.username) throw validationError([{ path: 'body.newPassword', message: 'The password must be different from the username.' }]);
+    const now = this.now();
+    const updated = await db.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(input.newPassword), passwordChangedAt: now, mustChangePassword: false } });
+    await db.session.updateMany({ where: { userId: user.id, revokedAt: null, NOT: { id: authenticated.sessionId } }, data: { revokedAt: now, revokeReason: 'password-changed' } });
+    await recordAudit(db, this.options.logger, { action: 'auth.password-change', outcome: 'SUCCESS', actorId: user.id, entityType: 'user', entityId: user.id, ...(requestId ? { requestId } : {}) });
+    return toOwnerProfile(updated);
   }
 
   async logout(authenticated: AuthenticatedOwner, requestId?: string): Promise<void> {

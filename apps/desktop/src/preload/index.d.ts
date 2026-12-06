@@ -1,4 +1,4 @@
-import type { AdjustResult, ApiFailure, AuthState, ChosenPhoto, DashboardSummaryDto, ExpiryReportDto as ReportExpiryDto, FinancialReportDto, InventoryReportDto, MovementReportDto, PaymentsReportDto, ProductPerformanceDto, ProductSalesDto, ProductSalesRowDto, SaleTransactionsDto, SalesOverviewDto, SalesReportDto, ReportRangeDto, CompleteSaleResult, SaleDto, SaleListResult, BatchDetailsResult, BatchListResult, BatchMovementsResult, BatchSettingsDto, BatchSummaryDto, ExpiryReportDto, FefoPlanDto, ProductBatchesDto, BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto, BatchDto, InventoryOverview, MovementDto, OwnerProfile, PageMeta, ProductDto, ProductListParams, ProductListResult, ProductStockDto, ReceiveResult, RuntimeStatus, ShopSettingsDto } from '@pos/shared-types';
+import type { AdjustResult, ApiFailure, AuthState, ChosenPhoto, DashboardSummaryDto, ExpiryReportDto as ReportExpiryDto, FinancialReportDto, InventoryReportDto, MovementReportDto, PaymentsReportDto, ProductPerformanceDto, ProductSalesDto, ProductSalesRowDto, SaleTransactionsDto, SalesOverviewDto, SalesReportDto, ReportRangeDto, CompleteSaleResult, SaleDto, SaleListResult, BatchDetailsResult, BatchListResult, BatchMovementsResult, BatchSettingsDto, BatchSummaryDto, ExpiryReportDto, FefoPlanDto, ProductBatchesDto, BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto, BatchDto, InventoryOverview, MovementDto, OwnerProfile, PageMeta, ProductDto, ProductListParams, ProductListResult, ProductStockDto, ReceiveResult, RuntimeStatus, ShopSettingsDto, StaffAccountDto, CreateStaffBody, UpdateStaffBody } from '@pos/shared-types';
 
 type BridgeResult<T> = { success: true; message: string; data: T } | ApiFailure;
 type SignedIn = { owner: OwnerProfile; expiresAt: string };
@@ -20,6 +20,14 @@ declare global {
         login(input: { username: string; password: string }): Promise<BridgeResult<SignedIn>>;
         logout(): Promise<BridgeResult<null>>;
         me(): Promise<BridgeResult<OwnerProfile>>;
+        changePassword(input: { currentPassword: string; newPassword: string }): Promise<BridgeResult<OwnerProfile>>;
+      };
+      /** Staff accounts: the owner only (the local service refuses anyone else). */
+      staff: {
+        list(): Promise<BridgeResult<StaffAccountDto[]>>;
+        create(input: CreateStaffBody): Promise<BridgeResult<StaffAccountDto>>;
+        update(id: string, changes: UpdateStaffBody): Promise<BridgeResult<StaffAccountDto>>;
+        resetPassword(id: string, password: string): Promise<BridgeResult<StaffAccountDto>>;
       };
       /** Products in this installation's database. Every call needs a signed-in owner. */
       products: {

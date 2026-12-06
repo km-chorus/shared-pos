@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, Eye, ReceiptText } from 'lucide-react';
+import { useIsOwner } from '../../../auth/AuthProvider.js';
 import { Link, useLocation } from 'react-router-dom';
 import { formatDateTime, formatGhc } from '../../../lib/format.js';
 import { paymentMethodLabel, type SaleRecord } from '../../../inventory/types.js';
@@ -18,7 +19,7 @@ interface SalesTableProps {
   onViewReceipt: (sale: SaleRecord) => void;
 }
 
-const COLUMNS: Array<{ key: string; label: string; sortKey?: SalesSortKey; className: string }> = [
+const ALL_COLUMNS: Array<{ key: string; label: string; sortKey?: SalesSortKey; className: string }> = [
   { key: 'receipt', label: 'Sale reference', sortKey: 'receipt', className: 'col-ref' },
   { key: 'when', label: 'Date & time', sortKey: 'soldAt', className: 'col-when' },
   { key: 'items', label: 'Items sold', sortKey: 'items', className: 'col-items' },
@@ -27,6 +28,7 @@ const COLUMNS: Array<{ key: string; label: string; sortKey?: SalesSortKey; class
   { key: 'discount', label: 'Discount', sortKey: 'discount', className: 'col-discount is-end' },
   { key: 'total', label: 'Total', sortKey: 'total', className: 'col-money is-end' },
   { key: 'method', label: 'Payment', sortKey: 'method', className: 'col-method' },
+  { key: 'cashier', label: 'Served by', className: 'col-cashier' },
   { key: 'status', label: 'Status', sortKey: 'status', className: 'col-status' },
   { key: 'actions', label: 'Actions', className: 'col-actions' },
 ];
@@ -34,6 +36,9 @@ const COLUMNS: Array<{ key: string; label: string; sortKey?: SalesSortKey; class
 /** Read-only list of sales. There is no edit or delete: records are permanent. */
 export function SalesTable(props: SalesTableProps) {
   const location = useLocation();
+  // The owner sees who served each sale; an attendant's list holds only their own.
+  const isOwner = useIsOwner();
+  const COLUMNS = isOwner ? ALL_COLUMNS : ALL_COLUMNS.filter((column) => column.key !== 'cashier');
   // Details pages link back to this exact view (range, filters, page).
   const from = { from: `${location.pathname}${location.search}` };
   const store = useInventory();
@@ -102,6 +107,7 @@ export function SalesTable(props: SalesTableProps) {
               <td className="col-discount is-end num is-muted">{sale.discount > 0 ? `−${formatGhc(sale.discount)}` : '—'}</td>
               <td className="col-money is-end num"><strong>{formatGhc(sale.totalAmount)}</strong></td>
               <td className="col-method"><span className="method-tag">{paymentMethodLabel(sale.paymentMethod, sale.paymentNote)}</span></td>
+              {isOwner && <td className="col-cashier">{sale.cashier}</td>}
               <td className="col-status"><SaleStatusBadge status={sale.status} /></td>
               <td className="col-actions">
                 <div className="row-actions">

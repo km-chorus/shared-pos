@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AdjustResult, AuthState, ChosenPhoto, DashboardSummaryDto, ExpiryReportDto as ReportExpiryDto, FinancialReportDto, InventoryReportDto, MovementReportDto, PaymentsReportDto, ProductPerformanceDto, ProductSalesDto, ProductSalesRowDto, SaleTransactionsDto, SalesOverviewDto, SalesReportDto, ReportRangeDto, CompleteSaleResult, SaleDto, SaleListResult, BatchDetailsResult, BatchListResult, BatchMovementsResult, BatchSettingsDto, BatchSummaryDto, ExpiryReportDto, FefoPlanDto, ProductBatchesDto, BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto, BatchDto, InventoryOverview, MovementDto, OwnerProfile, PageMeta, ProductDto, ProductListParams, ProductListResult, ProductStockDto, ReceiveResult, RuntimeStatus, ShopSettingsDto } from '@pos/shared-types';
+import type { AdjustResult, AuthState, ChosenPhoto, DashboardSummaryDto, ExpiryReportDto as ReportExpiryDto, FinancialReportDto, InventoryReportDto, MovementReportDto, PaymentsReportDto, ProductPerformanceDto, ProductSalesDto, ProductSalesRowDto, SaleTransactionsDto, SalesOverviewDto, SalesReportDto, ReportRangeDto, CompleteSaleResult, SaleDto, SaleListResult, BatchDetailsResult, BatchListResult, BatchMovementsResult, BatchSettingsDto, BatchSummaryDto, ExpiryReportDto, FefoPlanDto, ProductBatchesDto, BackupHistoryDto, BackupStatusDto, BackupSummaryDto, CloudBackupDto, CloudStatusDto, RestoreJobDto, RestorePreflightDto, BatchDto, InventoryOverview, MovementDto, OwnerProfile, PageMeta, ProductDto, ProductListParams, ProductListResult, ProductStockDto, ReceiveResult, RuntimeStatus, ShopSettingsDto, StaffAccountDto, CreateStaffBody, UpdateStaffBody } from '@pos/shared-types';
 import type { BridgeResult } from '../main/auth-ipc';
 
 /** A product body as the API takes it; plain values only. */
@@ -25,6 +25,17 @@ contextBridge.exposeInMainWorld('pos', {
       ipcRenderer.invoke('auth:login', { username: input.username, password: input.password }),
     logout: (): Promise<BridgeResult<null>> => ipcRenderer.invoke('auth:logout'),
     me: (): Promise<BridgeResult<OwnerProfile>> => ipcRenderer.invoke('auth:me'),
+    changePassword: (input: { currentPassword: string; newPassword: string }): Promise<BridgeResult<OwnerProfile>> =>
+      ipcRenderer.invoke('auth:change-password', { currentPassword: input.currentPassword, newPassword: input.newPassword }),
+  },
+  /** Staff accounts: the owner only (the local service refuses anyone else). */
+  staff: {
+    list: (): Promise<BridgeResult<StaffAccountDto[]>> => ipcRenderer.invoke('staff:list'),
+    create: (input: CreateStaffBody): Promise<BridgeResult<StaffAccountDto>> =>
+      ipcRenderer.invoke('staff:create', { username: input.username, displayName: input.displayName, password: input.password }),
+    update: (id: string, changes: UpdateStaffBody): Promise<BridgeResult<StaffAccountDto>> =>
+      ipcRenderer.invoke('staff:update', { id, changes: { ...(changes.displayName !== undefined ? { displayName: changes.displayName } : {}), ...(changes.status !== undefined ? { status: changes.status } : {}) } }),
+    resetPassword: (id: string, password: string): Promise<BridgeResult<StaffAccountDto>> => ipcRenderer.invoke('staff:reset-password', { id, password }),
   },
   products: {
     list: (params: ProductListParams): Promise<BridgeResult<ProductListResult>> => ipcRenderer.invoke('products:list', { ...params }),

@@ -36,6 +36,8 @@ enum Edition {
 
 enum UserRole {
   OWNER
+  /// Sells at the till and sees stock levels and their own sales; nothing else. Created by the owner.
+  ATTENDANT
 }
 
 enum AccountStatus {
@@ -43,24 +45,27 @@ enum AccountStatus {
   DISABLED
 }
 
-/// The owner account. The initial release has exactly one owner; there is no user management.
+/// The accounts of this installation: exactly one owner (ownerSlot), and the attendants the owner creates.
 model User {
-  id                String        @id @default(uuid())
-  username          String        @unique
-  displayName       String
+  id                 String        @id @default(uuid())
+  username           String        @unique
+  displayName        String
   /// scrypt hash in a self-describing format; never returned by the API.
-  passwordHash      String
-  role              UserRole      @default(OWNER)
+  passwordHash       String
+  role               UserRole      @default(OWNER)
   /// "owner" for the owner account. Unique, so the database itself refuses a second owner.
-  ownerSlot         String?       @unique
-  status            AccountStatus @default(ACTIVE)
+  ownerSlot          String?       @unique
+  status             AccountStatus @default(ACTIVE)
   /// Consecutive failed sign-ins; reset on success. Drives the temporary lock-out.
-  failedLoginCount  Int           @default(0)
-  lockedUntil       DateTime?
-  lastLoginAt       DateTime?
-  passwordChangedAt DateTime      @default(now())
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  failedLoginCount   Int           @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  passwordChangedAt  DateTime      @default(now())
+  /// Set when the owner chooses this account's password (a new attendant, or a reset): the account must change
+  /// it at its next sign-in before doing anything else.
+  mustChangePassword Boolean       @default(false)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
 
   sessions          Session[]
   auditLogs         AuditLog[]

@@ -1,4 +1,5 @@
-import { Bell, ChevronDown, LogOut } from 'lucide-react';
+import { Bell, ChevronDown, KeyRound, LogOut } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useAuth, useOwner } from '../../auth/AuthProvider.js';
 import { initialsOf } from '../../auth/authForm.js';
 import { DropdownMenu } from '../ui/DropdownMenu.js';
@@ -34,13 +35,17 @@ export function AppHeader({ sectionLabel, pageTitle }: AppHeaderProps) {
           trigger={
             <span className="profile-trigger">
               <span className="profile-avatar" aria-hidden="true">{initialsOf(owner.displayName)}</span>
-              <span className="profile-copy"><span className="profile-name">{owner.displayName}</span><span className="profile-role">Owner</span></span>
+              <span className="profile-copy"><span className="profile-name">{owner.displayName}</span><span className="profile-role">{owner.role === 'owner' ? 'Owner' : 'Attendant'}</span></span>
               <ChevronDown className="profile-chevron" size={14} />
             </span>
           }
         >
           <span className="account-menu-name">{owner.displayName}</span>
           <span className="account-menu-meta">Signed in as {owner.username}</span>
+          <Link className="button account-menu-signout" to="/account">
+            <KeyRound size={16} strokeWidth={1.75} aria-hidden="true" />
+            My account
+          </Link>
           <button className="button account-menu-signout" type="button" onClick={() => void signOut()}>
             <LogOut size={16} strokeWidth={1.75} aria-hidden="true" />
             Sign out

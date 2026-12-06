@@ -85,7 +85,7 @@ export function describeCloud(cloud: CloudStatusDto | null): ConnectionSummary |
 }
 
 /** Polls the local service (through Electron main) for the sidebar's connection and backup lines. */
-export function useConnectionStatus(): { connection: ConnectionSummary; cloud: ConnectionSummary | null } {
+export function useConnectionStatus(includeCloud = true): { connection: ConnectionSummary; cloud: ConnectionSummary | null } {
   const [service, setService] = useState<RuntimeStatus | null | 'checking'>('checking');
   const [cloud, setCloud] = useState<CloudStatusDto | null>(null);
 
@@ -97,7 +97,8 @@ export function useConnectionStatus(): { connection: ConnectionSummary; cloud: C
     const check = async () => {
       const [result, drive] = await Promise.all([
         bridge.getRuntimeStatus().catch(() => null),
-        bridge.cloud ? cloudApi.status().catch(() => null) : Promise.resolve(null),
+        // Google Drive backups are the owner's: an attendant's sidebar does not ask.
+        bridge.cloud && includeCloud ? cloudApi.status().catch(() => null) : Promise.resolve(null),
       ]);
       if (cancelled) return;
       setService(result);
@@ -106,7 +107,7 @@ export function useConnectionStatus(): { connection: ConnectionSummary; cloud: C
     };
     void check();
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
-  }, []);
+  }, [includeCloud]);
 
   return { connection: describeConnection(service), cloud: describeCloud(cloud) };
 }

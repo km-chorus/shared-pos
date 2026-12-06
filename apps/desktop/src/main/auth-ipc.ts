@@ -4,11 +4,11 @@ import type { ApiFailure, ApiResponse, AuthState, OwnerProfile } from '@pos/shar
 import type { LocalApiClient } from './api-client.js';
 
 /**
- * The renderer's owner-authentication bridge. Each channel is fixed; there is no generic "send" or
+ * The renderer's authentication bridge (the owner and the attendants). Each channel is fixed; there is no generic "send" or
  * "request" channel. Main checks the sender, checks the shape of the arguments, then calls the API.
  * Session tokens returned by the API are kept here and stripped from every result the renderer gets.
  */
-export const AUTH_CHANNELS = ['auth:get-state', 'auth:setup-owner', 'auth:login', 'auth:logout', 'auth:me'] as const;
+export const AUTH_CHANNELS = ['auth:get-state', 'auth:setup-owner', 'auth:login', 'auth:logout', 'auth:me', 'auth:change-password'] as const;
 
 /** A result the renderer can show: no tokens, no secrets. */
 export type BridgeResult<T> = { success: true; message: string; data: T } | ApiFailure;
@@ -17,6 +17,7 @@ export type BridgeResult<T> = { success: true; message: string; data: T } | ApiF
 const text = (max: number) => z.string().max(max);
 const setupInput = z.object({ username: text(64), displayName: text(120), password: text(128) }).strict();
 const loginInput = z.object({ username: text(64), password: text(128) }).strict();
+const changePasswordInput = z.object({ currentPassword: text(128), newPassword: text(128) }).strict();
 
 const refused = (message = 'This request was not accepted.'): ApiFailure => ({ success: false, code: 'BAD_REQUEST', message });
 
@@ -66,6 +67,14 @@ export function registerAuthIpc(ipc: Pick<IpcMain, 'handle'>, api: LocalApiClien
     // Forget the token whatever the API said: signing out must always work on this side.
     api.setSession(null);
     return result.success || result.code === 'UNAUTHENTICATED' ? { success: true, message: 'Signed out', data: null } : result;
+  });
+
+  // The signed-in account changes its own password (an attendant must, when the owner chose it).
+  handle<OwnerProfile>('auth:change-password', async (input) => {
+    const parsed = changePasswordInput.safeParse(input);
+    if (!parsed.success) return refused('Enter your current password and a new one.');
+    if (!api.hasSession()) return { success: false, code: 'UNAUTHENTICATED', message: 'Sign in to continue.' };
+    return dropSessionIfEnded(await api.request<OwnerProfile>('/auth/password', { method: 'POST', body: parsed.data, withSession: true }));
   });
 
   handle<OwnerProfile>('auth:me', async () => {

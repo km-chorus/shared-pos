@@ -8,7 +8,7 @@ import { fieldErrorsFrom, normaliseUsername, validateSignIn, type SignInField } 
 
 const FIELDS: readonly SignInField[] = ['username', 'password'];
 
-/** Owner sign-in. A wrong username and a wrong password get the same message from the service. */
+/** Sign-in for the owner and the attendants. A wrong username and a wrong password get the same message from the service. */
 export function SignInScreen({ reason }: { reason?: string | undefined }) {
   const { signIn } = useAuth();
   const id = useFormId('sign-in');
@@ -43,7 +43,7 @@ export function SignInScreen({ reason }: { reason?: string | undefined }) {
   };
 
   return (
-    <AuthLayout title="Sign in" lead="Sign in with the owner account for this computer.">
+    <AuthLayout title="Sign in" lead="Sign in with your own account: the owner's, or the one the owner made for you.">
       <form className="auth-form" onSubmit={(event) => void submit(event)} noValidate aria-busy={busy}>
         {notice && <InlineNotice tone="info" message={notice} onDismiss={() => setNotice(null)} autoDismissMs={15_000} />}
         {failure && <InlineNotice tone={failure.tone} message={failure.message} />}
@@ -80,7 +80,7 @@ export function SignInScreen({ reason }: { reason?: string | undefined }) {
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
 
-        <p className="auth-help">Forgot the password? It cannot be reset from this screen in this version. Your records are not affected.</p>
+        <p className="auth-help">Forgot your password? Attendants: ask the owner to set a new one (Settings › Staff accounts). The owner's own password cannot be reset from this screen in this version. Your records are not affected.</p>
       </form>
     </AuthLayout>
   );

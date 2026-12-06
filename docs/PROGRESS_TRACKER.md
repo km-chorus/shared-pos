@@ -34,6 +34,26 @@ Last updated: 2026-11-28 (SQLite as the primary offline database)
 | Brand | Chorvex POS official logo and mark everywhere: branded installer, program and taskbar icon, sidebar, start-up window, sign-in screens, Settings → About, publisher name | All | Done, awaiting review |
 | DB | **SQLite as the primary offline database** for all three editions: Prisma on SQLite (WAL, foreign keys, busy timeout, one connection), SQL rewritten for SQLite, backups as encrypted SQLite copies (format 3), restore by SQLite's online backup, migrations applied by the app with a copy first, no MySQL in the installers, MySQL data brought across and verified, installation identity for future sync ([DATABASE.md](DATABASE.md), [FUTURE_SYNC_ARCHITECTURE.md](FUTURE_SYNC_ARCHITECTURE.md)) | All | Done 2026-11-28, awaiting review |
 | Fix | **Installed apps could not start** (`Cannot find package @prisma/client`): electron-builder left the API's Prisma client out of every installer. Fixed by `scripts/after-pack.cjs` (copies it, fails the build if missing). Verified by starting a build placed outside the repository | All | Fixed 2026-11-28, awaiting review |
+| Staff | **Staff accounts**: the owner adds attendants (Settings › Staff accounts); attendants sell at the till, see products and stock levels without costs, and see only their own sales; owner sees "Served by" | All | Done 2026-12-06, awaiting review |
+
+## Staff accounts (2026-12-06)
+
+Owner + attendant roles, decided with the owner: attendants **sell at the till** and **see stock levels** (no cost prices, stock value or profit), sign in with **username and password**, and see **only their own sales**. The owner sees every sale with who served it.
+
+- **Database:** `users.mustChangePassword` (migration `20261206000000_staff_accounts`, an added column; the CHECK and case-insensitive rules are untouched and still guarded by `database-rules.test.ts`).
+- **Service:** `/api/v1/staff` (owner only: list, add, rename, disable/enable, set a new password) and `POST /auth/password` (any account). Every route checks the role itself; costs are removed from responses for attendants; another cashier's sale is "not found". See [SECURITY.md](SECURITY.md#staff-accounts-2026-12-06).
+- **App:** Settings › Staff accounts; a forced "choose your password" screen; My account (from the header) to change one's own password; Settings › Security changes the password for real. Attendants open on the till; their sidebar has only Point of sale, Products, Stock and Sales; owner pages typed in the address go to the till; product and stock pages hide costs, value, edit, receive, adjust and movement history. Sales history gains a "Served by" column for the owner.
+
+### Verified (actually run)
+
+- API: 311 tests pass (5 new: creating an attendant, cost removal, own sales only, 15 owner-only routes refused, disable/enable/reset ending sessions and audited).
+- Desktop: 401 tests pass (8 new: what an attendant may open, the add-attendant and change-password checks).
+- Packed MartStock on a throwaway data folder, driven through its real screens: 26 of 26 checks (owner adds an attendant; weak first password refused; attendant forced to choose a password; sees only the four pages; five owner addresses sent to the till; the service refuses staff management; no cost on product or stock pages or in the data; sells two items by scanner; sees only their sale; the owner's sale "not found"; owner sees "Served by Ama Owusu"; a disabled attendant cannot sign in).
+
+### Not done
+
+- Discount limits and refunds needing the owner (plan 1a): there are no discounts or refunds yet.
+- Owner password recovery.
 
 ## Deployment hardening (2026-11-30)
 

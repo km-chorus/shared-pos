@@ -178,7 +178,7 @@ describe.skipIf(!enabled)('MySQL integration', () => {
       const token = (await setup()).body.data.session.token as string;
       const me = await api().get('/api/v1/auth/me').set(withToken(token));
       expect(me.status).toBe(200);
-      expect(me.body.data).toEqual({ id: expect.any(String), username: 'ama.owner', displayName: 'Ama Mensah', lastLoginAt: clock.toISOString() });
+      expect(me.body.data).toEqual({ id: expect.any(String), username: 'ama.owner', displayName: 'Ama Mensah', lastLoginAt: clock.toISOString(), role: 'owner', mustChangePassword: false });
 
       const state = await api().get('/api/v1/auth/state').set(withToken(token));
       expect(state.body.data).toMatchObject({ ownerExists: true, owner: { username: 'ama.owner' } });
@@ -233,7 +233,7 @@ describe.skipIf(!enabled)('MySQL integration', () => {
       await login('Wrong-Pass-2026');
       await api().get('/api/v1/auth/me').set(withToken(token));
       const output = logs.text();
-      expect(output).toContain('Owner signed in');
+      expect(output).toMatch(/"role":"OWNER","msg":"Signed in"/);
       for (const secret of [PASSWORD, 'Wrong-Pass-2026', token, TEST_SECRET, 'mysql://']) expect(output).not.toContain(secret);
     });
   });

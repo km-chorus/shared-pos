@@ -47,7 +47,7 @@ const pesewas = (amount: Prisma.Decimal.Value) => new Prisma.Decimal(amount).tim
 const cedis = (value: number) => new Prisma.Decimal(value).dividedBy(100).toFixed(2);
 const ghs = (value: number) => `GH₵${(value / 100).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const saleNotFound = () => new AppError(404, 'SALE_NOT_FOUND', 'This sale was not found.');
+export const saleNotFound = () => new AppError(404, 'SALE_NOT_FOUND', 'This sale was not found.');
 
 /** Prisma's unique-constraint error, and which index it hit. */
 const uniqueTarget = (error: unknown): string | null => {
@@ -85,11 +85,12 @@ export class SalesService {
     return this.load(await this.options.database(), id);
   }
 
-  async list(query: SaleListQuery): Promise<SaleListResult> {
+  /** Sales matching the query; only those `cashierId` sold, when given (an attendant's own list). */
+  async list(query: SaleListQuery, cashierId?: string): Promise<SaleListResult> {
     const db = await this.options.database();
     const { timeZone } = await this.options.batches.businessContext(db);
     const range = query.from || query.to ? businessRange(query.from ?? '2000-01-01', query.to ?? '2999-12-31', timeZone) : {};
-    return listSales(db, query, range);
+    return listSales(db, query, range, cashierId);
   }
 
   /** The original sale for a repeated checkout, with the stock as it is now. */

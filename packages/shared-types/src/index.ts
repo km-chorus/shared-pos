@@ -90,19 +90,46 @@ export interface NetworkStatusDto {
 }
 
 /** The signed-in owner as the API returns it. Never includes the password hash or session token. */
+/**
+ * Who may do what. The owner does everything and manages the staff accounts. An attendant sells at the till, sees
+ * stock levels (no cost prices or profit) and their own sales, and nothing else.
+ */
+export type AccountRole = 'owner' | 'attendant';
+
+/** The signed-in account (the owner or an attendant). The name is historical: it was the owner only. */
 export interface OwnerProfile {
   id: string;
   username: string;
   displayName: string;
   lastLoginAt: string | null;
+  role: AccountRole;
+  /** The owner set this password: it must be changed before anything else is done. */
+  mustChangePassword: boolean;
 }
 
 export interface AuthState {
   /** False until the one owner account has been created on this installation. */
   ownerExists: boolean;
-  /** The signed-in owner, or null. */
+  /** The signed-in account (owner or attendant), or null. */
   owner: OwnerProfile | null;
 }
+
+/** A staff account, as the owner sees it in Settings › Staff accounts. Never a password or its hash. */
+export interface StaffAccountDto {
+  id: string;
+  username: string;
+  displayName: string;
+  role: AccountRole;
+  status: 'active' | 'disabled';
+  mustChangePassword: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface CreateStaffBody { username: string; displayName: string; password: string }
+export interface UpdateStaffBody { displayName?: string; status?: 'active' | 'disabled' }
+export interface ResetStaffPasswordBody { password: string }
+export interface ChangePasswordBody { currentPassword: string; newPassword: string }
 
 /* ---------- Products ---------- */
 
@@ -120,7 +147,8 @@ export interface ProductDto {
   brand: string | null;
   manufacturer: string | null;
   description: string | null;
-  costPrice: string;
+  /** null when the signed-in account is an attendant (attendants never see what things cost). */
+  costPrice: string | null;
   sellingPrice: string;
   wholesalePrice: string | null;
   minimumSellingPrice: string | null;
@@ -239,8 +267,8 @@ export interface BatchDto {
   quantityRemaining: number;
   manufactureDate: string | null;
   expiryDate: string | null;
-  /** Average cost of the units in this record, "12.50". */
-  unitCost: string;
+  /** Average cost of the units in this record, "12.50"; null for an attendant. */
+  unitCost: string | null;
   /** Batch-specific selling price; null means the product's price. */
   sellingPrice: string | null;
   supplierName: string | null;
@@ -430,8 +458,8 @@ export interface StockLevelDto {
   /** What can be sold: stock that has not expired. */
   available: number;
   expired: number;
-  /** Available stock at each record's own cost, "1250.00". */
-  value: string;
+  /** Available stock at each record's own cost, "1250.00"; null for an attendant. */
+  value: string | null;
   /** Some stock left, at or below the reorder level. */
   lowStock: boolean;
   /** Nothing available to sell. */
@@ -442,7 +470,7 @@ export interface InventoryOverview {
   items: StockLevelDto[];
   meta: PageMeta;
   /** Active products only, across the whole catalogue (not just this page). */
-  summary: { activeProducts: number; withStock: number; lowStock: number; outOfStock: number; value: string };
+  summary: { activeProducts: number; withStock: number; lowStock: number; outOfStock: number; value: string | null };
 }
 
 export interface ProductStockDto {
@@ -476,8 +504,8 @@ export interface SaleAllocationDto {
   batchNumber: string | null;
   expiryDate: string | null;
   quantity: number;
-  /** The batch's cost per unit when sold: cost of goods sold uses it. */
-  unitCost: string;
+  /** The batch's cost per unit when sold: cost of goods sold uses it. null for an attendant. */
+  unitCost: string | null;
 }
 
 /** One product at one price on a sale, with name, SKU and package as they were when sold. */
@@ -489,8 +517,8 @@ export interface SaleItemDto {
   packaging: string | null;
   quantity: number;
   unitPrice: string;
-  /** Average cost per unit across the batches the units came from. */
-  unitCost: string;
+  /** Average cost per unit across the batches the units came from. null for an attendant. */
+  unitCost: string | null;
   lineTotal: string;
   allocations: SaleAllocationDto[];
 }

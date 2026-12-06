@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Building2, DatabaseBackup, Info, Package, ReceiptText, ShieldCheck, ShoppingCart } from 'lucide-react';
+import { Building2, DatabaseBackup, Info, Package, ReceiptText, ShieldCheck, ShoppingCart, Users } from 'lucide-react';
 import { Link, Navigate, useBlocker, useParams } from 'react-router-dom';
 import { ConfirmationDialog } from '../../components/ui/ConfirmationDialog.js';
 import { AboutSection } from './sections/AboutSection.js';
@@ -10,6 +10,7 @@ import { InventorySection } from './sections/InventorySection.js';
 import { ReceiptSection } from './sections/ReceiptSection.js';
 import { SalesSection } from './sections/SalesSection.js';
 import { SecuritySection } from './sections/SecuritySection.js';
+import { StaffSection } from './sections/StaffSection.js';
 import '../Stock/stock.css';
 import '../../components/receipt/receipt.css';
 import './settings.css';
@@ -21,6 +22,7 @@ export const SETTINGS_SECTIONS: Array<{ id: string; label: string; icon: LucideI
   { id: 'sales', label: 'Sales preferences', icon: ShoppingCart, note: 'Point of sale behaviour' },
   { id: 'inventory', label: 'Inventory preferences', icon: Package, note: 'Warnings and new-product defaults' },
   { id: 'security', label: 'Security', icon: ShieldCheck, note: 'Password and sign-out' },
+  { id: 'staff', label: 'Staff accounts', icon: Users, note: 'Attendants and their sign-in' },
   { id: 'backup', label: 'Backup & Restore', icon: DatabaseBackup, note: 'Not built yet' },
   { id: 'about', label: 'Application information', icon: Info, note: 'Version and environment' },
 ];
@@ -67,6 +69,7 @@ export function SettingsPage() {
           {section.id === 'sales' && <SalesSection onDirtyChange={onDirtyChange} />}
           {section.id === 'inventory' && <InventorySection onDirtyChange={onDirtyChange} />}
           {section.id === 'security' && <SecuritySection />}
+          {section.id === 'staff' && <StaffSection />}
           {section.id === 'backup' && <BackupSection onDirtyChange={onDirtyChange} />}
           {section.id === 'about' && <AboutSection />}
         </div>

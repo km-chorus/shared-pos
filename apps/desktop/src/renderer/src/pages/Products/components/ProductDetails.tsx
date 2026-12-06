@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useIsOwner } from '../../../auth/AuthProvider.js';
 import { Link } from 'react-router-dom';
 import { StatusBadge } from '../../../components/ui/StatusBadge.js';
 import { formatCalendarDate, formatGhc } from '../../../lib/format.js';
@@ -19,10 +20,12 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 /** The product's permanent details in one short list. */
 export function ProductFacts({ product }: { product: Product }) {
+  // What a product costs the shop is the owner's to see.
+  const isOwner = useIsOwner();
   return (
     <dl className="facts">
       <Fact label="Price">{formatGhc(product.sellingPrice)}</Fact>
-      <Fact label="Cost">{formatGhc(product.purchaseCost)}</Fact>
+      {isOwner && <Fact label="Cost">{formatGhc(product.purchaseCost)}</Fact>}
       {product.agro ? (
         <>
           <Fact label="Product type">{product.agro.productType}</Fact>

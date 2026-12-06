@@ -1,6 +1,8 @@
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { navigationSections } from '../../config/navigation.js';
+import { useIsOwner } from '../../auth/AuthProvider.js';
+import { visibleTo } from '../../app/RoleRoutes.js';
 import { edition } from '../../edition/edition.js';
 import { BrandMark } from '../ui/BrandMark.js';
 import { useConnectionStatus } from './connectionStatus.js';
@@ -11,11 +13,14 @@ interface AppSidebarProps {
 }
 
 export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
-  const { connection: status, cloud } = useConnectionStatus();
+  const isOwner = useIsOwner();
+  const { connection: status, cloud } = useConnectionStatus(isOwner);
+  // An attendant sees only the pages they may use.
+  const sections = navigationSections.map((section) => ({ ...section, items: section.items.filter((item) => visibleTo(isOwner, item.path)) })).filter((section) => section.items.length > 0);
   return (
     <aside className="app-sidebar">
       <div className="sidebar-top">
-        <NavLink className="brand-link" to="/dashboard" aria-label={`${edition.appName} ${edition.editionLabel}, go to dashboard`}>
+        <NavLink className="brand-link" to={isOwner ? '/dashboard' : '/pos'} aria-label={`${edition.appName} ${edition.editionLabel}, go to ${isOwner ? 'dashboard' : 'the till'}`}>
           <BrandMark />
           {!collapsed && (
             <span className="brand-copy">
@@ -37,7 +42,7 @@ export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
       </div>
 
       <nav className="sidebar-scroll" aria-label="Main navigation">
-        {navigationSections.map((section) => (
+        {sections.map((section) => (
           <section className="nav-section" key={section.label} aria-label={section.label}>
             <div className="nav-section-label" aria-hidden="true">{collapsed ? '' : section.label}</div>
             {section.items.map(({ label, path, icon: Icon }) => (

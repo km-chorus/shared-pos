@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, Eye, SlidersHorizontal } from 'lucide-react';
+import { useIsOwner } from '../../../auth/AuthProvider.js';
 import { Link } from 'react-router-dom';
 import { formatDateTime, formatGhc } from '../../../lib/format.js';
 import { unitLabel } from '../../../inventory/stock.js';
@@ -16,7 +17,7 @@ interface InventoryTableProps {
   onClear: () => void;
 }
 
-const COLUMNS: Array<{ key: string; label: string; sortKey?: InventorySortKey; className: string }> = [
+const ALL_COLUMNS: Array<{ key: string; label: string; sortKey?: InventorySortKey; className: string }> = [
   { key: 'name', label: 'Product', sortKey: 'name', className: 'col-product' },
   { key: 'sku', label: 'SKU', sortKey: 'sku', className: 'col-sku' },
   { key: 'barcode', label: 'Barcode', className: 'col-barcode' },
@@ -29,6 +30,9 @@ const COLUMNS: Array<{ key: string; label: string; sortKey?: InventorySortKey; c
 ];
 
 export function InventoryTable(props: InventoryTableProps) {
+  // Stock value (at cost) and adjusting stock are the owner's.
+  const isOwner = useIsOwner();
+  const COLUMNS = isOwner ? ALL_COLUMNS : ALL_COLUMNS.filter((column) => column.key !== 'value');
   return (
     <div className="table-scroll">
       <table className="stock-table inventory-table" aria-busy={props.loading}>
@@ -91,7 +95,7 @@ export function InventoryTable(props: InventoryTableProps) {
                 {stock.expiredQuantity > 0 && <span className="cell-sub text-danger num">{stock.expiredQuantity} expired</span>}
               </td>
               <td className="col-reorder is-end num">{product.reorderLevel}</td>
-              <td className="col-value is-end num">{formatGhc(stock.value)}</td>
+              {isOwner && <td className="col-value is-end num">{formatGhc(stock.value)}</td>}
               <td className="col-status"><StockStatusBadge status={status} /></td>
               <td className="col-updated is-muted num">{lastUpdate ? formatDateTime(lastUpdate) : '—'}</td>
               <td className="col-actions">
@@ -99,9 +103,11 @@ export function InventoryTable(props: InventoryTableProps) {
                   <Link className="icon-button" to={`/products/${product.id}`} aria-label={`View ${product.name}`} title="View product">
                     <Eye size={15} strokeWidth={1.75} />
                   </Link>
-                  <Link className="icon-button" to={`/stock/adjust?product=${product.id}`} aria-label={`Adjust stock of ${product.name}`} title="Adjust stock">
-                    <SlidersHorizontal size={15} strokeWidth={1.75} />
-                  </Link>
+                  {isOwner && (
+                    <Link className="icon-button" to={`/stock/adjust?product=${product.id}`} aria-label={`Adjust stock of ${product.name}`} title="Adjust stock">
+                      <SlidersHorizontal size={15} strokeWidth={1.75} />
+                    </Link>
+                  )}
                 </div>
               </td>
             </tr>

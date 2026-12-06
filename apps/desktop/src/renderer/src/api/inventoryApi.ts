@@ -39,7 +39,11 @@ export const inventoryApi = {
 export const STOCK_RECORD_LIMIT = 20_000;
 export const RECENT_MOVEMENT_LIMIT = 5_000;
 
-export async function loadStock(): Promise<ApiResult<{ batches: ProductBatch[]; movements: StockMovement[]; receipts: StockReceipt[]; truncated: boolean }>> {
+/**
+ * Stock records and the movement history. The history (suppliers, invoices, costs) is the owner's: an attendant's
+ * screens load the stock records only.
+ */
+export async function loadStock(options: { includeMovements?: boolean } = {}): Promise<ApiResult<{ batches: ProductBatch[]; movements: StockMovement[]; receipts: StockReceipt[]; truncated: boolean }>> {
   const batches: ProductBatch[] = [];
   let truncated = false;
   for (let page = 1; ; page += 1) {
@@ -50,7 +54,7 @@ export async function loadStock(): Promise<ApiResult<{ batches: ProductBatch[]; 
     if (batches.length >= STOCK_RECORD_LIMIT) { truncated = true; break; }
   }
   const dtos: MovementDto[] = [];
-  for (let page = 1; ; page += 1) {
+  for (let page = 1; options.includeMovements !== false; page += 1) {
     const result = await inventoryApi.movements({ page, pageSize: 100, direction: 'desc' });
     if (!result.ok) return result;
     dtos.push(...result.data.items);

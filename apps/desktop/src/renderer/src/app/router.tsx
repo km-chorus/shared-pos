@@ -22,6 +22,7 @@ import { SalesHistoryPage } from '../pages/Sales/SalesHistoryPage.js';
 import { ReportPage } from '../pages/Reports/ReportPage.js';
 import { ReportsPage } from '../pages/Reports/ReportsPage.js';
 import { SettingsPage } from '../pages/Settings/SettingsPage.js';
+import { AccountPage, HomeRoute, OwnerOnly } from './RoleRoutes.js';
 
 /** Pages that are built; every other navigation item still shows its placeholder. */
 const builtPages = new Set(['/dashboard', '/products', '/stock', '/batches', '/pos', '/sales', '/reports', '/settings']);
@@ -38,30 +39,32 @@ export const router = createHashRouter([
     // Inventory state (products, batches, movements) lives above the routes so it survives moving between the list, details and form pages.
     element: <SettingsProvider><InventoryProvider><CartProvider><AppLayout /></CartProvider></InventoryProvider></SettingsProvider>,
     children: [
-      { index: true, element: <Navigate to="/dashboard" replace /> },
-      { path: 'dashboard', element: <DashboardPage /> },
+      // The owner opens on the dashboard, an attendant on the till. Owner-only pages send attendants to the till.
+      { index: true, element: <HomeRoute /> },
+      { path: 'dashboard', element: <OwnerOnly><DashboardPage /></OwnerOnly> },
+      { path: 'account', element: <AccountPage /> },
       {
         path: 'products',
         children: [
           { index: true, element: <ProductListPage /> },
-          { path: 'new', element: <ProductFormPage /> },
+          { path: 'new', element: <OwnerOnly><ProductFormPage /></OwnerOnly> },
           { path: ':productId', element: <ProductDetailsPage /> },
-          { path: ':productId/edit', element: <ProductEditRoute /> },
+          { path: ':productId/edit', element: <OwnerOnly><ProductEditRoute /></OwnerOnly> },
         ],
       },
       {
         path: 'stock',
         children: [
           { index: true, element: <StockPage /> },
-          { path: 'receive', element: <ReceiveStockPage /> },
-          { path: 'adjust', element: <AdjustStockPage /> },
+          { path: 'receive', element: <OwnerOnly><ReceiveStockPage /></OwnerOnly> },
+          { path: 'adjust', element: <OwnerOnly><AdjustStockPage /></OwnerOnly> },
         ],
       },
       {
         path: 'batches',
         children: [
-          { index: true, element: <BatchesPage /> },
-          { path: ':batchId', element: <BatchDetailsPage /> },
+          { index: true, element: <OwnerOnly><BatchesPage /></OwnerOnly> },
+          { path: ':batchId', element: <OwnerOnly><BatchDetailsPage /></OwnerOnly> },
         ],
       },
       { path: 'pos', element: <PosPage /> },
@@ -75,15 +78,15 @@ export const router = createHashRouter([
       {
         path: 'reports',
         children: [
-          { index: true, element: <ReportsPage /> },
-          { path: ':reportId', element: <ReportPage /> },
+          { index: true, element: <OwnerOnly><ReportsPage /></OwnerOnly> },
+          { path: ':reportId', element: <OwnerOnly><ReportPage /></OwnerOnly> },
         ],
       },
       {
         path: 'settings',
         children: [
-          { index: true, element: <Navigate to="/settings/business" replace /> },
-          { path: ':sectionId', element: <SettingsPage /> },
+          { index: true, element: <OwnerOnly><Navigate to="/settings/business" replace /></OwnerOnly> },
+          { path: ':sectionId', element: <OwnerOnly><SettingsPage /></OwnerOnly> },
         ],
       },
       ...navigationItems

@@ -5,6 +5,7 @@ import { useAuth } from './AuthProvider.js';
 import { AuthLayout } from './components/AuthLayout.js';
 import { SetupOwnerScreen } from './screens/SetupOwnerScreen.js';
 import { SignInScreen } from './screens/SignInScreen.js';
+import { ChangePasswordScreen } from './screens/ChangePasswordScreen.js';
 import './auth.css';
 
 const PROBLEMS: Record<string, { title: string; steps: string[] }> = {
@@ -31,7 +32,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   switch (status.kind) {
     case 'signed-in':
-      return <>{children}</>;
+      // A password the owner chose (a new attendant, or a reset) is replaced before anything else.
+      return status.owner.mustChangePassword ? <ChangePasswordScreen required /> : <>{children}</>;
     case 'setup':
       return <SetupOwnerScreen />;
     case 'signed-out':

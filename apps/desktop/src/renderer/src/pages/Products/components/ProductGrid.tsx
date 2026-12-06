@@ -1,4 +1,5 @@
 import { Pencil } from 'lucide-react';
+import { useIsOwner } from '../../../auth/AuthProvider.js';
 import { Link } from 'react-router-dom';
 import { formatGhc } from '../../../lib/format.js';
 import { formatQuantity } from '../../../inventory/stock.js';
@@ -28,6 +29,7 @@ interface ProductGridProps {
  * (the same action as the table).
  */
 export function ProductGrid({ rows, loading, skeletonCards, emptyReason, onClearFilters }: ProductGridProps) {
+  const isOwner = useIsOwner();
   if (loading) {
     return (
       <ul className="product-grid" aria-busy="true" aria-label="Loading products">
@@ -48,7 +50,7 @@ export function ProductGrid({ rows, loading, skeletonCards, emptyReason, onClear
           <>
             <p className="product-grid-empty-title">No products yet</p>
             <p>Add your first product, with its photo and price, to start selling.</p>
-            <Link className="button button-primary" to="/products/new">Add product</Link>
+            {isOwner && <Link className="button button-primary" to="/products/new">Add product</Link>}
           </>
         ) : (
           <>
@@ -78,9 +80,11 @@ export function ProductGrid({ rows, loading, skeletonCards, emptyReason, onClear
                 <span className={`product-card-stock is-${stock.tone}`}>{stock.text}</span>
               </span>
             </Link>
-            <Link className="icon-button product-card-edit" to={`/products/${product.id}/edit`} aria-label={`Edit ${product.name}`} title="Edit">
-              <Pencil size={15} strokeWidth={1.75} />
-            </Link>
+            {isOwner && (
+              <Link className="icon-button product-card-edit" to={`/products/${product.id}/edit`} aria-label={`Edit ${product.name}`} title="Edit">
+                <Pencil size={15} strokeWidth={1.75} />
+              </Link>
+            )}
           </li>
         );
       })}
