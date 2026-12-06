@@ -1,6 +1,6 @@
 {
   "name": "@pos/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Chorvex POS: offline point of sale and stock control for drug stores, agro-chemical shops and supermarkets",
   "author": {
