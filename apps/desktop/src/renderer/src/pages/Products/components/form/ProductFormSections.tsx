@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { describedBy, Field, MoneyInput, SelectInput, Switch, TextArea, TextInput } from '../../../../components/ui/form/FormControls.js';
 import { formatGhc, formatPercent } from '../../../../lib/format.js';
 import {
@@ -25,6 +25,21 @@ export const MORE_DETAIL_FIELDS: ProductField[] = [
   'genericName', 'manufacturer', 'description', 'unitsPerPack', 'prescriptionClass',
   'wholesalePrice', 'minimumSellingPrice', 'taxSetting', 'minimumStockLevel', 'trackBatches', 'status',
 ];
+
+/**
+ * A USB barcode scanner types the code and then presses Enter. In a form, Enter would save it (with "Save and add
+ * another", the first save button): half-filled, or before the owner has looked it over. In the barcode field, Enter
+ * moves on to the next field instead, as Tab does, so the owner can scan at any point. Saving is with the buttons.
+ */
+export function moveOnFromBarcode(event: KeyboardEvent<HTMLInputElement>): void {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  const form = event.currentTarget.form;
+  if (!form) return;
+  const fields = [...form.querySelectorAll<HTMLElement>('input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])')]
+    .filter((field) => field.offsetParent !== null);
+  fields[fields.indexOf(event.currentTarget) + 1]?.focus();
+}
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -70,7 +85,7 @@ export function EssentialFields(props: SectionProps) {
           <TextInput {...bind('sku')} className="num is-upper" placeholder={edition.copy.skuPlaceholder} autoComplete="off" maxLength={24} />
         </Field>
         <Field id={fieldId('barcode')} label="Barcode" error={errors.barcode}>
-          <TextInput {...bind('barcode')} className="num" inputMode="numeric" placeholder="Scan or type" autoComplete="off" maxLength={14} />
+          <TextInput {...bind('barcode')} className="num" inputMode="numeric" placeholder="Scan or type" autoComplete="off" maxLength={14} onKeyDown={moveOnFromBarcode} />
         </Field>
       </Group>
 
