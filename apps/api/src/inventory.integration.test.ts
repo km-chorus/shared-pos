@@ -321,6 +321,23 @@ describe.skipIf(!usable)('Inventory API (Drug Store database)', () => {
     });
   });
 
+  it('lists batches with units left apart from used-up ones (newest first), so stock on the shelf is never cut off', async () => {
+    await receive([{ productId: paracetamol, quantity: 10, unitCost: '7.00', batchNumber: 'OLD', expiryDate: '2028-01-31' }]);
+    await receive([{ productId: paracetamol, quantity: 20, unitCost: '7.00', batchNumber: 'NEW', expiryDate: '2028-06-30' }]);
+    await receive([{ productId: bandage, quantity: 5, unitCost: '2.00' }]);
+    // The OLD batch is used up.
+    const old = (await stockOf(paracetamol)).batches.find((batch: { batchNumber: string }) => batch.batchNumber === 'OLD');
+    expect((await adjust({ productId: paracetamol, batchId: old.id, direction: 'decrease', quantity: 10, adjustmentType: 'damaged', reason: 'Water damage' })).status).toBe(201);
+    const list = async (query: string) => (await api().get(`/api/v1/inventory/batches?${query}`).set(headers)).body.data;
+    const inStock = await list('stock=in-stock&pageSize=500');
+    expect(inStock.meta.total).toBe(2);
+    expect(inStock.items.every((batch: { quantityRemaining: number }) => batch.quantityRemaining > 0)).toBe(true);
+    const usedUp = await list('stock=used-up&pageSize=500');
+    expect(usedUp.items.map((batch: { batchNumber: string }) => batch.batchNumber)).toEqual(['OLD']);
+    expect((await list('pageSize=500')).meta.total).toBe(3);
+    expect((await api().get('/api/v1/inventory/batches?stock=all').set(headers)).status).toBe(400);
+  });
+
   it('requires a signed-in owner for every inventory route', async () => {
     for (const [method, path] of [['get', '/api/v1/inventory'], ['get', '/api/v1/inventory/movements'], ['get', '/api/v1/inventory/low-stock'], ['post', '/api/v1/inventory/receive'], ['post', '/api/v1/inventory/adjustments']] as const) {
       expect((await api()[method](path).set(clientHeaders).send({})).status).toBe(401);

@@ -30,7 +30,7 @@ export const inventoryApi = {
   product: (productId: string) => call<ProductStockDto>((bridge) => bridge.product(productId)),
   movements: (params: MovementParams) => call<{ items: MovementDto[]; meta: PageMeta }>((bridge) => bridge.movements(params)),
   movement: (id: string) => call<MovementDto>((bridge) => bridge.movement(id)),
-  batches: (params: { productId?: string; page?: number; pageSize?: number }) => call<{ items: BatchDto[]; meta: PageMeta }>((bridge) => bridge.batches(params)),
+  batches: (params: { productId?: string; stock?: 'in-stock' | 'used-up'; page?: number; pageSize?: number }) => call<{ items: BatchDto[]; meta: PageMeta }>((bridge) => bridge.batches(params)),
   receive: (input: ReceiptInput) => call<ReceiveResult>((bridge) => bridge.receive(receiptBody(input))),
   adjust: (input: AdjustmentInput) => call<AdjustResult>((bridge) => bridge.adjust(adjustmentBody(input))),
 };
@@ -46,8 +46,17 @@ export const RECENT_MOVEMENT_LIMIT = 5_000;
 export async function loadStock(options: { includeMovements?: boolean } = {}): Promise<ApiResult<{ batches: ProductBatch[]; movements: StockMovement[]; receipts: StockReceipt[]; truncated: boolean }>> {
   const batches: ProductBatch[] = [];
   let truncated = false;
+  // Every batch that still holds units, with no limit: the till and the stock screens count stock from these, so a
+  // shop with years of deliveries must never lose sight of what is on its shelves.
   for (let page = 1; ; page += 1) {
-    const result = await inventoryApi.batches({ page, pageSize: 500 });
+    const result = await inventoryApi.batches({ stock: 'in-stock', page, pageSize: 500 });
+    if (!result.ok) return result;
+    batches.push(...result.data.items.map(batchFromDto));
+    if (page >= result.data.meta.totalPages) break;
+  }
+  // Then used-up batches (history only), newest first, while there is room.
+  for (let page = 1; batches.length < STOCK_RECORD_LIMIT; page += 1) {
+    const result = await inventoryApi.batches({ stock: 'used-up', page, pageSize: 500 });
     if (!result.ok) return result;
     batches.push(...result.data.items.map(batchFromDto));
     if (page >= result.data.meta.totalPages) break;

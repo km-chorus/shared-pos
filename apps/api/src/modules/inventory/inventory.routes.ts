@@ -72,7 +72,7 @@ export function createInventoryRouter(inventory: InventoryService, auth: AuthSer
   });
 
   router.get('/batches', validate({ query: batchQuerySchema }), async (_request, response) => {
-    const records = await inventory.batches(validated<{ productId?: string; page: number; pageSize: number }>(response, 'query'));
+    const records = await inventory.batches(validated<{ productId?: string; stock?: 'in-stock' | 'used-up'; page: number; pageSize: number }>(response, 'query'));
     sendSuccess(response, isOwner(response) ? records : { ...records, items: records.items.map(forAttendant.batch) }, 'Stock records');
   });
 

@@ -10,7 +10,7 @@ import { ProductFilters, type ProductTab } from './components/ProductFilters.js'
 import { ProductTable } from './components/ProductTable.js';
 import { ProductGrid } from './components/ProductGrid.js';
 import { useInventory } from '../../inventory/InventoryStore.js';
-import { productFromDto, productsApi } from '../../api/productsApi.js';
+import { CATALOGUE_LIMIT, productFromDto, productsApi } from '../../api/productsApi.js';
 import { summarizeStock } from '../../inventory/stock.js';
 import { downloadCsv, productsToCsv } from './utils/productCsv.js';
 import {
@@ -206,7 +206,7 @@ export function ProductListPage() {
       </header>
 
       {store.notice && <InlineNotice key={store.notice.id} tone={store.notice.tone} message={store.notice.message} onDismiss={store.dismissNotice} />}
-      {store.catalogueTruncated && <InlineNotice tone="warning" message="Low stock and Expiring show only the first 5,000 products. Search to find the others." />}
+      {store.catalogueTruncated && <InlineNotice tone="warning" message={`Low stock and Expiring show only the first ${CATALOGUE_LIMIT.toLocaleString('en-GH')} products. Search to find the others.`} />}
 
       <section className="card product-list-card" aria-label="Product list">
         <ProductFilters query={query} counts={counts} onChange={update} />

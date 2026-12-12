@@ -12,7 +12,7 @@ import {
   setCartQuantity,
   type PaymentInput,
 } from '../../inventory/sales.js';
-import type { SaleRecord } from '../../inventory/types.js';
+import type { Product, ProductBatch, SaleRecord } from '../../inventory/types.js';
 import { useCart } from './CartContext.js';
 import { CartPanel } from './components/CartPanel.js';
 import { PaymentView } from './components/PaymentView.js';
@@ -48,6 +48,7 @@ const newCheckoutId = () => crypto.randomUUID();
  */
 export function PosPage() {
   const store = useInventory();
+  const { lookupByCode } = store;
   const { lines, setLines } = useCart();
   const [stage, setStage] = useState<Stage>('cart');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -72,10 +73,12 @@ export function PosPage() {
     if (stage === 'cart' && !loading) barcodeRef.current?.focus();
   }, [stage, loading]);
 
-  const add = useCallback((productId: string, quantity = 1) => {
-    const product = store.getProduct(productId);
+  /** `fetched`: a product just looked up in the database, with its batches (not yet in this render's store). */
+  const add = useCallback((productId: string, quantity = 1, fetched?: { product: Product; batches: ProductBatch[] }) => {
+    const product = fetched?.product ?? store.getProduct(productId);
+    const batches = fetched ? [...store.batches.filter((batch) => batch.productId !== productId), ...fetched.batches] : store.batches;
     const next = quantityInCart(lines, productId) + quantity;
-    const issue = checkSaleQuantity(product, next, store.batches, store.now);
+    const issue = checkSaleQuantity(product, next, batches, store.now);
     if (issue) {
       // Re-word the "only N available" message when part of that stock is already in the cart.
       const inCart = quantityInCart(lines, productId);
@@ -90,14 +93,20 @@ export function PosPage() {
   /** A scanned or typed code. From search, only an exact match counts, so partial typing stays a search. */
   const handleCode = useCallback((code: string, source: 'barcode' | 'search' | 'scanner') => {
     const product = findByCode(store.products, code);
-    if (!product) {
-      if (source !== 'search') say('error', `No product matches barcode ${code.trim()}. Check the code or search by name.`);
-      return false;
+    if (product) {
+      add(product.id);
+      if (source !== 'search') barcodeRef.current?.focus();
+      return true;
     }
-    add(product.id);
-    if (source !== 'search') barcodeRef.current?.focus();
+    if (source === 'search') return false;
+    // Not among the products loaded at the till (a catalogue larger than it holds): ask the database.
+    void lookupByCode(code).then((found) => {
+      if (found) add(found.product.id, 1, found);
+      else say('error', `No product matches barcode ${code.trim()}. Check the code or search by name.`);
+      barcodeRef.current?.focus();
+    });
     return true;
-  }, [add, say, store.products]);
+  }, [add, say, store.products, lookupByCode]);
 
   // A scanner used while no field has focus still adds to the cart. Off outside the cart step.
   useBarcodeScanner((code) => handleCode(code, 'scanner'), stage === 'cart' && !loading);

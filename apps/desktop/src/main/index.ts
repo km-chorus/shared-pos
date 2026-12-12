@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, screen, shell, utilityProcess } from 'electron';
 import type { IpcMainInvokeEvent, UtilityProcess } from 'electron';
 import { config as loadDotenv } from 'dotenv';
 import { randomBytes } from 'node:crypto';
@@ -267,11 +267,16 @@ function registerIpcHandlers(): void {
 }
 
 function createWindow(): void {
+  // Shop computers often have small screens (1366×768 leaves about 728 pixels above the taskbar): the window never
+  // opens larger than the screen's free area, and on a small screen it opens maximised so nothing sits under the taskbar.
+  const work = screen.getPrimaryDisplay().workAreaSize;
+  const small = work.width < 1300 || work.height < 800;
   const window = new BrowserWindow({
-    width: 1200,
-    height: 780,
-    minWidth: 920,
-    minHeight: 640,
+    width: Math.min(1200, work.width),
+    height: Math.min(780, work.height),
+    minWidth: Math.min(920, work.width),
+    minHeight: Math.min(640, work.height),
+    show: false,
     backgroundColor: '#f5f6f3',
     title: WINDOW_TITLES[edition],
     webPreferences: {
@@ -283,6 +288,14 @@ function createWindow(): void {
     },
   });
   mainWindow = window;
+  const reveal = () => {
+    if (window.isDestroyed() || window.isVisible()) return;
+    if (small) window.maximize();
+    window.show();
+  };
+  window.once('ready-to-show', reveal);
+  // Never left hidden: if the page is slow or fails to load, the window still appears.
+  setTimeout(reveal, 5000);
   // The hidden photo decoder is a window too: it must close with the main window, or Electron would never see
   // "all windows closed" and the app (and its database) would keep running with nothing on screen.
   window.on('closed', () => closeImageDecoder());

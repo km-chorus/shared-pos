@@ -5,7 +5,7 @@ import { useIsOwner } from '../auth/AuthProvider.js';
 import { formToBody, loadCatalogue, productFromDto, productsApi, type ApiResult } from '../api/productsApi.js';
 import { batchFromDto, inventoryApi, loadStock, movementFromDto, receiptsFromMovements } from '../api/inventoryApi.js';
 import { loadSales, saleFromDto, salesApi } from '../api/salesApi.js';
-import { checkPayment, priceCart, SaleError, type CartLine, type PaymentInput } from './sales.js';
+import { checkPayment, findByCode, priceCart, SaleError, type CartLine, type PaymentInput } from './sales.js';
 import type { AdjustmentInput, ReceiptInput } from './stock.js';
 import type { Product, ProductActivity, ProductBatch, ProductStatus, SaleRecord, StockMovement, StockReceipt } from './types.js';
 import { describeChanges, type ProductFormValues } from '../pages/Products/utils/productValidation.js';
@@ -154,6 +154,11 @@ interface InventoryValue extends InventoryState {
   refreshProduct: (id: string) => Promise<ApiResult<Product>>;
   /** Puts fresh copies (from a list page) into the catalogue. */
   mergeProducts: (products: Product[]) => void;
+  /**
+   * Finds a product by its exact barcode or SKU in the database, for codes the in-memory catalogue does not hold
+   * (a catalogue larger than CATALOGUE_LIMIT). Adds the product and its batches to the store and returns them.
+   */
+  lookupByCode: (code: string) => Promise<{ product: Product; batches: ProductBatch[] } | null>;
   /** Records a delivery through the service; returns the receipt it recorded, or why it refused. */
   receiveStock: (input: ReceiptInput) => Promise<ApiResult<StockReceipt>>;
   /** Records one adjustment through the service; returns its movement, or why it refused (for example, not enough stock). */
@@ -287,6 +292,20 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
 
   const mergeProducts = useCallback((products: Product[]) => dispatch({ type: 'merge', products }), []);
 
+  const lookupByCode = useCallback(async (code: string): Promise<{ product: Product; batches: ProductBatch[] } | null> => {
+    const term = code.trim();
+    if (!term) return null;
+    const found = await productsApi.list({ page: 1, pageSize: 25, search: term, status: 'all', sort: 'name', direction: 'asc' });
+    if (!found.ok) return null;
+    const product = findByCode(found.data.items.map(productFromDto), term);
+    if (!product) return null;
+    const stock = await inventoryApi.product(product.id);
+    const batches = stock.ok ? stock.data.batches.map(batchFromDto) : [];
+    dispatch({ type: 'merge', products: [product] });
+    if (batches.length > 0) dispatch({ type: 'stock-merge', batches, movements: [], receipts: [] });
+    return { product, batches };
+  }, []);
+
   const newId = (prefix: string) => {
     idCounter += 1;
     return `${prefix}-session-${Date.now()}-${idCounter}`;
@@ -335,9 +354,9 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
   }, [state.products, state.batches]);
 
   const value = useMemo<InventoryValue>(() => ({
-    ...state, now, getProduct, reload, createProduct, updateProduct, saveProductPhoto, setProductStatus, refreshProduct, mergeProducts, receiveStock, adjustStock, completeSale,
+    ...state, now, getProduct, reload, createProduct, updateProduct, saveProductPhoto, setProductStatus, refreshProduct, mergeProducts, lookupByCode, receiveStock, adjustStock, completeSale,
     showNotice, dismissNotice,
-  }), [state, now, getProduct, reload, createProduct, updateProduct, saveProductPhoto, setProductStatus, refreshProduct, mergeProducts, receiveStock, adjustStock, completeSale,
+  }), [state, now, getProduct, reload, createProduct, updateProduct, saveProductPhoto, setProductStatus, refreshProduct, mergeProducts, lookupByCode, receiveStock, adjustStock, completeSale,
     showNotice, dismissNotice]);
 
   return <InventoryContext.Provider value={value}>{children}</InventoryContext.Provider>;

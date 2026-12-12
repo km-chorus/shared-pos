@@ -4,6 +4,7 @@ import { applyAdjustment, applyReceipt, summarizeStock } from '../../../inventor
 import { formatGhc } from '../../../lib/format.js';
 import { createSampleSales } from '../../../inventory/salesMockData.js';
 import {
+  backupAttention,
   calculateDashboardKpis,
   getAttentionItems,
   getBestSellingProducts,
@@ -110,5 +111,30 @@ describe('dashboard inventory figures come from the shared inventory', () => {
 
   it('formats negative amounts with the sign before the currency symbol', () => {
     expect(formatGhc(-131.2)).toBe('−GH₵131.20');
+  });
+});
+
+describe('backup reminder under Needs attention', () => {
+  const now = new Date('2026-12-12T10:00:00');
+  const ok = { keyReady: true, lastSuccess: { createdAt: '2026-12-11T22:00:00' }, lastFailure: null };
+
+  it('says nothing while the backup status is unknown or backups are recent', () => {
+    expect(backupAttention(null, now)).toBeNull();
+    expect(backupAttention(ok, now)).toBeNull();
+  });
+
+  it('warns loudest when backups were never switched on', () => {
+    expect(backupAttention({ ...ok, keyReady: false }, now)).toMatchObject({ kind: 'backup', severity: 'danger', title: 'Backups are off' });
+  });
+
+  it('reports a failure newer than the last good backup, but not an older one', () => {
+    expect(backupAttention({ ...ok, lastFailure: { at: '2026-12-12T09:00:00' } }, now)).toMatchObject({ severity: 'danger', title: 'The last backup failed' });
+    expect(backupAttention({ ...ok, lastFailure: { at: '2026-12-10T09:00:00' } }, now)).toBeNull();
+  });
+
+  it('asks for a first backup, and for a fresh one after three days', () => {
+    expect(backupAttention({ ...ok, lastSuccess: null }, now)).toMatchObject({ severity: 'warning', title: 'No backup yet' });
+    expect(backupAttention({ ...ok, lastSuccess: { createdAt: '2026-12-09T09:00:00' } }, now)).toMatchObject({ title: 'No backup for 3 days' });
+    expect(backupAttention({ ...ok, lastSuccess: { createdAt: '2026-12-10T09:00:00' } }, now)).toBeNull();
   });
 });

@@ -103,6 +103,8 @@ export type MovementQuery = z.infer<typeof movementQuerySchema>;
 export const batchQuerySchema = z
   .object({
     productId: z.string().uuid('Not a valid product id.').optional(),
+    /** in-stock: batches with units left; used-up: empty ones, newest first. Leave out for every batch. */
+    stock: z.enum(['in-stock', 'used-up']).optional(),
     page: z.coerce.number().int().min(1).max(100_000).default(1),
     pageSize: z.coerce.number().int().min(1).max(500, 'At most 500 per page.').default(200),
   })

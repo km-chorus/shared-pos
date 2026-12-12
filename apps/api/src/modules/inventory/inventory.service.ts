@@ -289,12 +289,22 @@ export class InventoryService {
   }
 
   /** Stock records, a page at a time, for the screens that still compute from them (batches, POS). */
-  async batches(query: { productId?: string | undefined; page: number; pageSize: number }) {
+  /**
+   * Stock records. `stock` splits them so the screens can always load every batch that still holds units (the till
+   * checks stock against them), however many used-up batches years of deliveries leave behind.
+   */
+  async batches(query: { productId?: string | undefined; stock?: 'in-stock' | 'used-up' | undefined; page: number; pageSize: number }) {
     const db = await this.options.database();
-    const where = query.productId ? { productId: query.productId } : {};
+    const where = {
+      ...(query.productId ? { productId: query.productId } : {}),
+      ...(query.stock === 'in-stock' ? { quantityRemaining: { gt: 0 } } : query.stock === 'used-up' ? { quantityRemaining: 0 } : {}),
+    };
+    const orderBy = query.stock === 'used-up'
+      ? [{ receivedAt: 'desc' as const }, { id: 'desc' as const }]
+      : [{ productId: 'asc' as const }, { receivedAt: 'asc' as const }, { id: 'asc' as const }];
     const [total, rows] = await Promise.all([
       db.productBatch.count({ where }),
-      db.productBatch.findMany({ where, orderBy: [{ productId: 'asc' }, { receivedAt: 'asc' }, { id: 'asc' }], skip: (query.page - 1) * query.pageSize, take: query.pageSize }),
+      db.productBatch.findMany({ where, orderBy, skip: (query.page - 1) * query.pageSize, take: query.pageSize }),
     ]);
     return { items: await repository.batchDtos(db, rows), meta: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.max(1, Math.ceil(total / query.pageSize)) } };
   }

@@ -54,7 +54,7 @@ export interface ExpiryItem {
 
 export interface AttentionItem {
   id: string;
-  kind: 'expired' | 'expiring' | 'low-stock';
+  kind: 'expired' | 'expiring' | 'low-stock' | 'backup';
   /** 'danger' cannot be sold or is nearly out; 'warning' needs action soon; 'notice' is for planning. */
   severity: 'danger' | 'warning' | 'notice';
   title: string;
@@ -188,4 +188,23 @@ export function getAttentionItems(expiry: ExpiryItem[], lowStock: LowStockItem[]
     }, product.critical ? 2 : 3)),
   ];
   return ranked.sort((left, right) => left.order - right.order).map(({ item }) => item);
+}
+
+/** A backup older than this many days is shown under Needs attention. */
+export const BACKUP_STALE_DAYS = 3;
+
+/**
+ * The backup line for Needs attention, or null when backups are fine. Backups only run once a recovery password is
+ * set (Settings › Backup); an owner who never opens that page would otherwise have no copy of the shop's records.
+ */
+export function backupAttention(status: { keyReady: boolean; lastSuccess: { createdAt: string } | null; lastFailure: { at: string } | null } | null, now: Date): AttentionItem | null {
+  if (!status) return null;
+  const base = { id: 'backup', kind: 'backup' as const };
+  if (!status.keyReady) return { ...base, severity: 'danger', title: 'Backups are off', detail: 'Set a recovery password in Settings', status: 'Set up' };
+  const last = status.lastSuccess ? new Date(status.lastSuccess.createdAt) : null;
+  if (status.lastFailure && (!last || new Date(status.lastFailure.at) > last)) return { ...base, severity: 'danger', title: 'The last backup failed', detail: 'See Settings › Backup', status: 'Check' };
+  if (!last) return { ...base, severity: 'warning', title: 'No backup yet', detail: 'Back up from Settings', status: 'Back up' };
+  const days = Math.floor((now.getTime() - last.getTime()) / 86_400_000);
+  if (days >= BACKUP_STALE_DAYS) return { ...base, severity: 'warning', title: `No backup for ${days} days`, detail: 'Back up from Settings', status: 'Back up' };
+  return null;
 }

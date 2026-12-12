@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { DashboardSummaryDto } from '@pos/shared-types';
 import { reportsApi } from '../../api/reportsApi.js';
+import { backupApi } from '../../api/backupApi.js';
 import { salesApi, saleFromDto } from '../../api/salesApi.js';
 import type { ApiResult } from '../../api/productsApi.js';
 import type { SaleRecord } from '../../inventory/types.js';
@@ -15,7 +16,7 @@ import { InventoryCard } from './components/InventoryCard.js';
 import { RecentTransactions } from './components/RecentTransactions.js';
 import { SalesTodayCard } from './components/SalesTodayCard.js';
 import './dashboard.css';
-import { getAttentionItems, type ExpiryItem, type LowStockItem } from './utils/dashboardMetrics.js';
+import { backupAttention, getAttentionItems, type ExpiryItem, type LowStockItem } from './utils/dashboardMetrics.js';
 
 const monthFormatter = new Intl.DateTimeFormat('en-GH', { month: 'long' });
 
@@ -63,6 +64,14 @@ export function DashboardPage() {
     // Low-stock items join the attention list only while low-stock alerts are on (Settings, Inventory preferences).
     return getAttentionItems(inputs.expiry, settings.inventory.lowStockAlerts ? inputs.lowStock : []);
   })() : [];
+  // Backups are checked on their own: if their status cannot be read, the dashboard still shows everything else.
+  const [backupStatus, setBackupStatus] = useState<Parameters<typeof backupAttention>[0]>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void backupApi.status().then((result) => { if (!cancelled && result.ok) setBackupStatus(result.data); });
+    return () => { cancelled = true; };
+  }, []);
+  const backupItem = backupAttention(backupStatus, now);
   const money = (value: string | undefined) => Number(value ?? 0);
 
   return (
@@ -95,7 +104,7 @@ export function DashboardPage() {
           expired={summary?.inventory.expiredBatches ?? 0}
         />
         <RecentTransactions sales={data?.recent ?? []} />
-        <AttentionList items={attention} loading={!summary} />
+        <AttentionList items={backupItem ? [backupItem, ...attention] : attention} loading={!summary} />
       </div>
     </div>
   );

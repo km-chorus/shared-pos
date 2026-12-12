@@ -12,7 +12,10 @@ const kindLabel: Record<AttentionItem['kind'], string> = {
   expired: 'Expired',
   expiring: 'Expiring',
   'low-stock': 'Low stock',
+  backup: 'Backup',
 };
+
+const linkFor = (item: AttentionItem) => (item.kind === 'backup' ? '/settings/backup' : item.kind === 'low-stock' ? `/products/${item.id}` : `/batches/${item.id}`);
 
 /** The most urgent stock issues in one list, so the owner reads them in the order to act on them. */
 export function AttentionList({ items, loading = false, limit = 5 }: AttentionListProps) {
@@ -31,7 +34,7 @@ export function AttentionList({ items, loading = false, limit = 5 }: AttentionLi
         <ul className="attention-list">
           {items.slice(0, limit).map((item) => (
             <li key={`${item.kind}-${item.id}`}>
-              <Link className={`attention-row is-${item.severity}`} to={item.kind === 'low-stock' ? `/products/${item.id}` : `/batches/${item.id}`}>
+              <Link className={`attention-row is-${item.severity}`} to={linkFor(item)}>
                 <span className="severity-dot" aria-hidden="true" />
                 <span className="attention-main">
                   <span className="attention-title">{item.title}</span>

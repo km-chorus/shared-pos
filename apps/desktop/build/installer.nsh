@@ -11,3 +11,18 @@
 !macro customWelcomePage
   !insertmacro MUI_PAGE_WELCOME
 !macroend
+
+; The app needs 64-bit Windows 10 or 11 (its Electron version does not run on Windows 7, 8 or 8.1, nor on 32-bit
+; Windows). Say so plainly before installing anything, rather than install an app that cannot start.
+!include "WinVer.nsh"
+!include "x64.nsh"
+!macro customInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP /SD IDOK "${PRODUCT_NAME} needs 64-bit Windows 10 or Windows 11.$\r$\n$\r$\nThis computer runs a 32-bit Windows, so ${PRODUCT_NAME} cannot be installed on it. Nothing has been changed."
+    Quit
+  ${EndIf}
+  ${IfNot} ${AtLeastWin10}
+    MessageBox MB_OK|MB_ICONSTOP /SD IDOK "${PRODUCT_NAME} needs Windows 10 or Windows 11.$\r$\n$\r$\nThis computer runs an older Windows, so ${PRODUCT_NAME} cannot be installed on it. Nothing has been changed."
+    Quit
+  ${EndIf}
+!macroend

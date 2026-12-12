@@ -18,7 +18,7 @@ export type ProductBody = Record<string, string | number | boolean | null | { am
 
 /** The catalogue other modules (stock, POS) need, loaded in bounded pages. Above this, loading stops and says so. */
 export const CATALOGUE_PAGE_SIZE = 100;
-export const CATALOGUE_LIMIT = 5000;
+export const CATALOGUE_LIMIT = 25_000;
 
 const NO_BRIDGE: ApiFailure = { success: false, code: 'NO_BRIDGE', message: 'Products can only be loaded inside the desktop app.' };
 
