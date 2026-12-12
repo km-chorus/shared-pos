@@ -18,11 +18,11 @@
 !include "x64.nsh"
 !macro customInit
   ${IfNot} ${RunningX64}
-    MessageBox MB_OK|MB_ICONSTOP /SD IDOK "${PRODUCT_NAME} needs 64-bit Windows 10 or Windows 11.$\r$\n$\r$\nThis computer runs a 32-bit Windows, so ${PRODUCT_NAME} cannot be installed on it. Nothing has been changed."
+    MessageBox MB_OK|MB_ICONSTOP "${PRODUCT_NAME} needs 64-bit Windows 10 or Windows 11.$\r$\n$\r$\nThis computer runs a 32-bit Windows, so ${PRODUCT_NAME} cannot be installed on it. Nothing has been changed." /SD IDOK
     Quit
   ${EndIf}
   ${IfNot} ${AtLeastWin10}
-    MessageBox MB_OK|MB_ICONSTOP /SD IDOK "${PRODUCT_NAME} needs Windows 10 or Windows 11.$\r$\n$\r$\nThis computer runs an older Windows, so ${PRODUCT_NAME} cannot be installed on it. Nothing has been changed."
+    MessageBox MB_OK|MB_ICONSTOP "${PRODUCT_NAME} needs Windows 10 or Windows 11.$\r$\n$\r$\nThis computer runs an older Windows, so ${PRODUCT_NAME} cannot be installed on it. Nothing has been changed." /SD IDOK
     Quit
   ${EndIf}
 !macroend
